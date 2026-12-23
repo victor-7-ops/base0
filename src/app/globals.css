@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-display: 'Cormorant Garamond';
+  --font-sans: 'Inter';
+}
+
+/* Kiosk runs full-screen on a tablet nobody should be able to scroll
+   or text-select by accident. */
+.kiosk-surface {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
