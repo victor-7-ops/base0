@@ -10,7 +10,7 @@ follow once they exist, not proof they already do.
 | Dependency | Status |
 |---|---|
 | Vercel project connected | not yet — Task 7 |
-| Supabase Pro (PITR, 7-day+ logs) | not yet — Task 2 |
+| Supabase Pro (PITR, 7-day+ logs) | **declined, by decision — staying free tier.** No PITR, 1-day log retention, and the project auto-pauses after 7 days idle (check it hasn't before a slow week). Manual `pg_dump` before every production migration is the only backup there is — do not skip it. |
 | Sentry | not yet, by decision — Task 4 |
 | Production Telegram bot | not yet — Task 5 |
 | A restore has actually been tested | not yet — do this before go-live |
@@ -57,13 +57,11 @@ post-close activity, not a day of real orders.
 
 1. Confirm the day is closed (`day_closes` has today's row for every active
    location).
-2. Take a snapshot:
-   - **With Supabase Pro (PITR):** note the exact timestamp before you run
-     the migration. That's your restore point — PITR can restore to any
-     second, you don't need to manually create one.
-   - **Without Pro (now):** `pg_dump` the database first, or at minimum
-     export `orders`, `payments`, `day_closes` via the SQL editor and save
-     the file somewhere durable (not this repo).
+2. Take a snapshot — **free tier, no PITR, this step is mandatory, not a
+   nice-to-have:** `pg_dump` the database first, or at minimum export
+   `orders`, `payments`, `day_closes` via the SQL editor and save the file
+   somewhere durable (not this repo). There is no second chance if this is
+   skipped.
 3. Run the migration.
 4. Smoke-test: load `/admin`, place one test order, confirm the queue and
    day-close pages still work.

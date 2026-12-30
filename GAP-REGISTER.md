@@ -159,6 +159,17 @@ customer-facing pages (`/`, `/menu`, `/menu/[id]`, `/cart`, `/checkout`,
    for this acceptance criterion, and not worth a cleanup job for a few
    stray screenshots.)
 
+## Phase 5 Task 2 — Supabase Pro
+
+**Declined, by decision.** Staying on the free tier. Consequences, accepted:
+no PITR (a bad migration or bad delete loses everything since the last
+manual `pg_dump` — see RUNBOOK.md's mandatory pre-migration snapshot step),
+1-day log retention (an incident is uninvestigable by the next morning —
+the stuck-order view and the Task 9 failure logging are the only standing
+mitigation), and the project auto-pausing after 7 days idle (needs watching
+around any closure longer than a week). Revisit if the shop's volume or
+risk tolerance changes.
+
 ## Phase 5 Task 3 — close the three carried-over items
 
 - **3a idempotency — done, bug found and fixed live.** Client-generated
@@ -216,3 +227,29 @@ customer-facing pages (`/`, `/menu`, `/menu/[id]`, `/cart`, `/checkout`,
   Until then: the logging above plus the stuck-order view are the only
   incident signal. The one-day Supabase log retention note from the task
   spec stands — accepted for now, not upgraded.
+
+## Production outage — anon role missing EXECUTE on is_staff_at_least (2026-12-30)
+
+- **Found and fixed.** `anon` lacked `EXECUTE` on `is_staff_at_least`
+  (a prior security-lockdown migration revoked it without noticing every
+  public-read RLS policy that also carries a manager-write `ALL` policy
+  depends on it — Postgres must evaluate both permissive policies' `USING`
+  clauses to OR them, so evaluating the write policy for `anon` raised
+  `permission denied for function is_staff_at_least` instead of just
+  returning false).
+- **Blast radius: every public customer page.** `products`, `categories`,
+  `location_products`, `opening_hours`, `locations`, `capacity_bands` all
+  carry this pattern — any public read touching one of them (the entire
+  `/menu` flow) was broken in production, not just locally.
+- **Fix:** migration `0048_grant_is_staff_at_least_anon.sql` —
+  `grant execute on function is_staff_at_least(staff_role) to anon;`.
+  Safe: the function is `SECURITY DEFINER`, reads only the caller's own
+  `staff` row keyed off `auth.uid()`, returns `false` for anon (no session).
+  No data exposure, just lets RLS evaluate past it.
+- **Verified** via direct REST calls with the anon key against every
+  affected table, then live in the browser after a dev-server restart.
+- **Caught by:** testing the actual customer-facing page live, not just
+  the DB layer — the exact discipline this whole project has leaned on.
+  Worth an `get_advisors` sweep or a scripted anon-role smoke test across
+  all public tables before each future RLS migration, to catch this class
+  of bug before it ships.

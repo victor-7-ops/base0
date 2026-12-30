@@ -151,6 +151,9 @@ export default function CheckoutPage() {
           onChange={(e) => setMobile(e.target.value)}
           className="h-11 rounded-lg border border-shop-line bg-shop-card px-3 text-sm text-[#F4EDE1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
         />
+        <Link href="/privacy" className="text-xs font-semibold text-gold underline">
+          How we use your info
+        </Link>
       </div>
 
       <div className="flex flex-col gap-1.5">
