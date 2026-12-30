@@ -49,6 +49,15 @@ it probably doesn't — check `BUILD-PHASE-1.md` and ask.
    owner.** Enforced by a CHECK constraint. Do not work around it.
 8. **Mobile number is optional everywhere.** It is for loyalty, not identity.
    Never a required field, never a login.
+9. **A loyalty-free (redeemed) drink earns no stamp.** Stamps represent
+   purchases; a free drink is not one. Decided Phase 6 (L3). Enforced in
+   `loyalty_stamp_on_paid`.
+10. **A Supabase advisor warning about SECURITY DEFINER reachability is not
+    actionable on its own.** Trace every caller and every RLS policy body
+    that could reach the function before revoking a grant — Postgres
+    evaluates every permissive policy on a table to OR them, so a missing
+    EXECUTE on a function one policy calls can break every other policy's
+    SELECT too. Decided Phase 5/6 after the anon-RLS outage.
 
 ## Conventions
 

@@ -255,6 +255,33 @@ test('loyalty redemption: floor/redemptions math, double-redeem blocked, void re
   await cleanupOrder(freeOrderId);
 });
 
+// 6c. Phase 6 L3: a redeemed free drink earns no stamp.
+test('loyalty: a redeemed free drink earns no stamp', async () => {
+  const { data: settings } = await admin.from('store_settings').select('loyalty_orders_needed').single();
+  const N = settings.loyalty_orders_needed;
+  const mobile = `09${Date.now()}`.slice(0, 11);
+  const ids = [];
+
+  for (let i = 0; i < N; i++) {
+    const { data: o } = await createOrder(barista.client, { mobile });
+    ids.push(o[0].order_id);
+    const pay = await barista.client.rpc('staff_record_payment', { p_order_id: o[0].order_id, p_method: 'cash', p_reference: null });
+    assert.equal(pay.error, null, pay.error?.message);
+  }
+
+  const { data: freeOrder } = await createOrder(owner.client, { mobile });
+  ids.push(freeOrder[0].order_id);
+  const { error: redeemErr } = await owner.client.rpc('staff_redeem_loyalty', { p_order_id: freeOrder[0].order_id, p_mobile: mobile });
+  assert.equal(redeemErr, null, redeemErr?.message);
+
+  const { data: stamps } = await admin.from('loyalty_stamps').select('id').eq('mobile', mobile);
+  assert.equal(stamps.length, N, 'the free order itself must not add a stamp');
+
+  await admin.from('loyalty_stamps').delete().eq('mobile', mobile);
+  await admin.from('loyalty_redemptions').delete().eq('mobile', mobile);
+  for (const id of ids) await cleanupOrder(id);
+});
+
 // 7. Capacity: a pickup slot can't take more drinks than drinks_per_slot.
 test('capacity: a full pickup slot refuses a new order for it', async () => {
   const dow = new Date().getDay();
