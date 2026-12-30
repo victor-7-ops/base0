@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatPeso } from '@/lib/money';
-import { voidOrder, type VoidReason } from '@/lib/void';
+import { voidOrder, type VoidReason } from '@/lib/actions/void';
 import { Button, Spinner } from '@/components/staff/ui';
 
 export type VoidableOrder = {

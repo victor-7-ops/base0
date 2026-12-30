@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { advanceOrderStatus, type OrderStatus } from '@/lib/orders';
-import { recordPayment, approveReceipt, rejectReceipt } from '@/lib/payments';
+import { advanceOrderStatus, type OrderStatus } from '@/lib/actions/orders';
+import { recordPayment, approveReceipt, rejectReceipt } from '@/lib/actions/payments';
 import { formatPeso } from '@/lib/money';
 import { Button, Card, Input, Spinner } from '@/components/staff/ui';
 

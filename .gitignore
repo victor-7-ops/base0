@@ -9,3 +9,8 @@ build/
 *.tsbuildinfo
 next-env.d.ts
 .vercel
+
+# Locally installed Claude/agent skills (not app code)
+.agents/
+.claude/
+skills-lock.json

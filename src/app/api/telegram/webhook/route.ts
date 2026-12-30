@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'crypto';
 import { NextResponse } from 'next/server';
-import { advanceOrderStatus } from '@/lib/orders';
-import { approveReceipt } from '@/lib/payments';
+import { advanceOrderStatus } from '@/lib/actions/orders';
+import { approveReceipt } from '@/lib/actions/payments';
 import { telegramStaffClient, buildOrderMessage, editTelegramMessage, answerCallback, type TelegramOrder } from '@/lib/telegram';
 
 /**

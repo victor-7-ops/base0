@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatPeso, sum } from '@/lib/money';
-import { recordPayment } from '@/lib/payments';
+import { recordPayment } from '@/lib/actions/payments';
 import { Button, Input, Spinner } from '@/components/staff/ui';
 
 export type ManualProduct = {

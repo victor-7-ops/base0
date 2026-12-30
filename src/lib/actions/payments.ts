@@ -1,5 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+// Phase 7: named result type for an action whose contract is more than
+// success/failure, per BUILD-PHASE-7.md's type pattern -- a component
+// imports this instead of an inline object shape.
+export type RecordPaymentResult = {
+  approved: boolean;
+  rejectedReason?: 'reference_already_used';
+  orderMoved?: boolean;
+  alreadyPaid?: boolean;
+};
+
 /**
  * Task 4 in BUILD-PHASE-1.md.
  *
@@ -11,12 +21,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export async function recordPayment(
   supabase: SupabaseClient,
   args: { orderId: string; method: 'cash' | 'gcash_receipt'; reference?: string },
-): Promise<{
-  approved: boolean;
-  rejectedReason?: 'reference_already_used';
-  orderMoved?: boolean;
-  alreadyPaid?: boolean;
-}> {
+): Promise<RecordPaymentResult> {
   const { data, error } = await supabase.rpc('staff_record_payment', {
     p_order_id: args.orderId,
     p_method: args.method,

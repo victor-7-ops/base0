@@ -1,0 +1,26 @@
+{
+  "extends": "next/core-web-vitals",
+  "overrides": [
+    {
+      "files": ["src/app/**/*.ts", "src/app/**/*.tsx"],
+      "excludedFiles": ["src/app/api/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "warn",
+          {
+            "paths": [
+              {
+                "name": "@/lib/supabase/client",
+                "message": "Phase 7 boundary: components don't talk to Supabase directly. Use a query from lib/queries, an action from lib/actions, or a hook from lib/hooks."
+              },
+              {
+                "name": "@/lib/supabase/server",
+                "message": "Phase 7 boundary: components don't talk to Supabase directly. Use a query from lib/queries, an action from lib/actions, or a hook from lib/hooks."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
