@@ -120,7 +120,7 @@ export default function VoidPanel({
 
           {blockedByApproval && (
             <div role="alert" className="mt-3 text-xs font-semibold text-staff-danger">
-              You're signed in as staff, not owner — this order is paid, so only the owner can
+              You&apos;re signed in as staff, not owner — this order is paid, so only the owner can
               void it.
             </div>
           )}

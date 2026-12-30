@@ -239,7 +239,7 @@ export default function SettingsForm({
       <section className="mt-4 rounded-lg bg-staff-card p-4">
         <h2 className="text-sm font-semibold text-staff-ink">Online ordering hours</h2>
         <p className="mt-1 text-xs text-staff-muted">
-          Blank a day's times to take online ordering off that day. Orders stop at the close time.
+          Blank a day&apos;s times to take online ordering off that day. Orders stop at the close time.
         </p>
         {DAYS.map((day, i) => (
           <div key={day} className="mt-3 flex items-center gap-2">

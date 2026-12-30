@@ -24,14 +24,11 @@ const ALLOWLIST = new Set([
   'src/app/admin/menu/MenuTable.tsx',
   'src/app/admin/menu/page.tsx',
   'src/app/admin/page.tsx',
-  'src/app/admin/payments/page.tsx',
   'src/app/admin/QueueBoard.tsx',
   'src/app/admin/recipes/page.tsx',
   'src/app/admin/recipes/RecipeEditor.tsx',
   'src/app/admin/settings/page.tsx',
   'src/app/admin/settings/SettingsForm.tsx',
-  'src/app/admin/stuck/page.tsx',
-  'src/app/admin/void/page.tsx',
   'src/app/checkout/page.tsx',
   'src/app/kiosk/KioskApp.tsx',
   'src/app/kiosk/page.tsx',
@@ -39,7 +36,6 @@ const ALLOWLIST = new Set([
   'src/app/menu/[productId]/page.tsx',
   'src/app/order/[orderId]/OrderStatus.tsx',
   'src/app/page.tsx',
-  'src/app/stakeholder/page.tsx',
 ]);
 
 const ROOT = path.join(__dirname, '..', 'src', 'app');

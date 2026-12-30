@@ -144,7 +144,7 @@ export default function DayClosePanel({
           {short && (
             <div role="alert" className="mt-3 rounded-lg bg-[#FBEEEA] p-3">
               <label htmlFor="short-note" className="text-xs text-staff-danger">
-                A drawer is short. Add a note — it's kept with the day, so nobody has to remember
+                A drawer is short. Add a note — it&apos;s kept with the day, so nobody has to remember
                 tomorrow.
               </label>
               <input

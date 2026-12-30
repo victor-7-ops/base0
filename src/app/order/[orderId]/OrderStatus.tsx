@@ -80,7 +80,7 @@ export default function OrderStatus({ orderId }: { orderId: string }) {
   if (order === null) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-shop-page px-5 text-center text-shop-ink">
-        <p className="text-sm text-shop-muted">We couldn't find that order.</p>
+        <p className="text-sm text-shop-muted">We couldn&apos;t find that order.</p>
         <Link href="/" className="text-sm font-semibold text-gold">
           Back to Base 0
         </Link>
@@ -114,14 +114,14 @@ export default function OrderStatus({ orderId }: { orderId: string }) {
 
       {order.status === 'declined' && (
         <div role="alert" className="rounded-lg bg-shop-card p-4 text-sm text-shop-danger">
-          Sorry, we couldn't take this order{order.declined_reason ? `: ${order.declined_reason}` : '.'}
+          Sorry, we couldn&apos;t take this order{order.declined_reason ? `: ${order.declined_reason}` : '.'}
         </div>
       )}
 
       {order.status === 'expired' && (
         <div role="alert" className="rounded-lg bg-shop-card p-4 text-sm text-shop-danger">
-          This order wasn't paid within {order.pay_window_minutes} minutes of being accepted, so it
-          expired. Place a new order if you'd still like it.
+          This order wasn&apos;t paid within {order.pay_window_minutes} minutes of being accepted, so it
+          expired. Place a new order if you&apos;d still like it.
         </div>
       )}
 

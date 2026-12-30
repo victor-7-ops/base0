@@ -1,6 +1,7 @@
-import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { formatPeso } from '@/lib/money';
+import { requireStaff } from '@/lib/queries/auth';
+import { getStakeholderReport } from '@/lib/queries/stakeholder';
 
 /**
  * Read-only. No order detail, no customer data, no admin actions.
@@ -10,28 +11,10 @@ import { formatPeso } from '@/lib/money';
  * were ever wrong.
  */
 export default async function StakeholderPage() {
-  const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect('/admin/login');
+  const { supabase, staff } = await requireStaff();
+  if (staff.role !== 'stakeholder') redirect('/admin');
 
-  const { data: staff } = await supabase
-    .from('staff')
-    .select('role')
-    .eq('auth_user_id', user.id)
-    .maybeSingle();
-  if (!staff || staff.role !== 'stakeholder') redirect('/admin');
-
-  const [{ data: summary }, { data: closes }] = await Promise.all([
-    supabase.rpc('stakeholder_sales_summary').single<{
-      today_orders: number;
-      today_revenue_cents: number;
-      week_orders: number;
-      week_revenue_cents: number;
-      month_orders: number;
-      month_revenue_cents: number;
-    }>(),
-    supabase.rpc('stakeholder_day_closes'),
-  ]);
+  const { summary, closes } = await getStakeholderReport(supabase);
 
   return (
     <main className="min-h-screen bg-staff-page px-6 py-10">
@@ -64,14 +47,7 @@ export default async function StakeholderPage() {
               {(closes ?? []).length === 0 && (
                 <tr><td colSpan={6} className="px-4 py-6 text-center text-staff-muted">No closed days yet.</td></tr>
               )}
-              {(closes ?? []).map((row: {
-                business_date: string;
-                orders_total: number;
-                voided_count: number;
-                cash_variance_cents: number;
-                gcash_variance_cents: number;
-                day_total_cents: number;
-              }) => (
+              {closes.map((row) => (
                 <tr key={row.business_date} className="border-b border-staff-line last:border-0">
                   <td className="px-4 py-3 text-staff-ink">{row.business_date}</td>
                   <td className="px-4 py-3 text-staff-ink">{row.orders_total}</td>
