@@ -42,7 +42,7 @@ export default async function LoyaltyPage() {
   for (const o of candidates) {
     const { data: standing } = await supabase
       .rpc('loyalty_standing', { p_mobile: o.customer_mobile })
-      .single();
+      .single<{ stamps: number; needed: number; free_due: boolean }>();
     loyaltyOrders.push({
       id: o.id,
       shortCode: o.short_code,

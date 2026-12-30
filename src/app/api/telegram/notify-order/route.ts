@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
-import { buildOrderMessage } from '@/lib/telegram';
+import { buildOrderMessage, type TelegramOrder } from '@/lib/telegram';
 
 /**
  * Task 6: online orders only. Counter and door orders don't call this — the
@@ -28,7 +28,9 @@ export async function POST(request: Request) {
   });
   if (!consumed) return NextResponse.json({ sent: false });
 
-  const { data: order } = await supabase.rpc('public_get_order', { p_order_id: orderId }).single();
+  const { data: order } = await supabase
+    .rpc('public_get_order', { p_order_id: orderId })
+    .single<Omit<TelegramOrder, 'status'>>();
   if (!order) return NextResponse.json({ error: 'order not found' }, { status: 404 });
 
   const { data: location } = await supabase

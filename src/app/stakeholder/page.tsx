@@ -22,7 +22,14 @@ export default async function StakeholderPage() {
   if (!staff || staff.role !== 'stakeholder') redirect('/admin');
 
   const [{ data: summary }, { data: closes }] = await Promise.all([
-    supabase.rpc('stakeholder_sales_summary').single(),
+    supabase.rpc('stakeholder_sales_summary').single<{
+      today_orders: number;
+      today_revenue_cents: number;
+      week_orders: number;
+      week_revenue_cents: number;
+      month_orders: number;
+      month_revenue_cents: number;
+    }>(),
     supabase.rpc('stakeholder_day_closes'),
   ]);
 
@@ -57,7 +64,14 @@ export default async function StakeholderPage() {
               {(closes ?? []).length === 0 && (
                 <tr><td colSpan={6} className="px-4 py-6 text-center text-staff-muted">No closed days yet.</td></tr>
               )}
-              {(closes ?? []).map((row) => (
+              {(closes ?? []).map((row: {
+                business_date: string;
+                orders_total: number;
+                voided_count: number;
+                cash_variance_cents: number;
+                gcash_variance_cents: number;
+                day_total_cents: number;
+              }) => (
                 <tr key={row.business_date} className="border-b border-staff-line last:border-0">
                   <td className="px-4 py-3 text-staff-ink">{row.business_date}</td>
                   <td className="px-4 py-3 text-staff-ink">{row.orders_total}</td>

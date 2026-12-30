@@ -61,7 +61,7 @@ export default async function DrinkPage({ params }: { params: { productId: strin
     : { data: null };
   const available = availabilityRow?.available ?? true;
 
-  const sizeLabel = (product.categories as { size_label: string } | null)?.size_label ?? '';
+  const sizeLabel = (product.categories as unknown as { size_label: string } | null)?.size_label ?? '';
 
   return (
     <main className="flex min-h-screen flex-col bg-shop-page text-shop-ink">

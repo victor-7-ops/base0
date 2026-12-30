@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'crypto';
 import { NextResponse } from 'next/server';
 import { advanceOrderStatus } from '@/lib/orders';
 import { approveReceipt } from '@/lib/payments';
-import { telegramStaffClient, buildOrderMessage, editTelegramMessage, answerCallback } from '@/lib/telegram';
+import { telegramStaffClient, buildOrderMessage, editTelegramMessage, answerCallback, type TelegramOrder } from '@/lib/telegram';
 
 /**
  * Task 7 (Phase 2): every button here is the same `advance_order_status` the
@@ -96,7 +96,9 @@ export async function POST(request: Request) {
     toastText = err instanceof Error ? err.message : 'Error';
   }
 
-  const { data: order } = await supabase.rpc('public_get_order', { p_order_id: orderId }).single();
+  const { data: order } = await supabase
+    .rpc('public_get_order', { p_order_id: orderId })
+    .single<TelegramOrder>();
   if (order) {
     const { text, reply_markup } = buildOrderMessage({ ...order, items: order.items ?? [] }, orderId);
     await editTelegramMessage(chatId, messageId, text, reply_markup, orderId);

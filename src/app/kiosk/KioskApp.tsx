@@ -221,7 +221,7 @@ export default function KioskApp({
         </div>
         <div className="grid flex-1 grid-cols-3 content-start gap-4 overflow-y-auto px-6">
           {categoryProducts.map((p) => {
-            const qty = lines[p.id] ?? 0;
+            const qty = lines[p.id]?.quantity ?? 0;
             return (
               <button
                 key={p.id}
