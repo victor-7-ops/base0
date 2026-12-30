@@ -311,6 +311,31 @@ test('stock: tracked add-on deducts and returns; untracked add-on is a silent no
   await cleanupOrder(orderId);
 });
 
+// S2, decided: sale always goes through even if it takes stock negative;
+// the inventory screen flags it (statusOf() treats on_hand<=0 as "Out").
+// This test just confirms the DB side never blocks the sale.
+test('stock: a sale is never blocked by insufficient stock, even one unit short', async () => {
+  const { data: shotAddon } = await admin.from('addons').select('id').eq('name', 'Extra Espresso Shot').single();
+  const { data: beans } = await admin.from('stock_items').select('id, on_hand').eq('name', 'Arabica beans · house blend').single();
+
+  // Leave exactly one unit short of what the shot needs (18g).
+  await admin.from('stock_items').update({ on_hand: 17 }).eq('id', beans.id);
+
+  const { data: o } = await owner.client.rpc('staff_create_order', {
+    p_location_id: location.id, p_source: 'staff', p_customer_mobile: null,
+    p_items: [{ product_id: product.id, quantity: 1, addons: [{ addon_id: shotAddon.id }] }],
+  });
+  const orderId = o[0].order_id;
+  const pay = await owner.client.rpc('staff_record_payment', { p_order_id: orderId, p_method: 'cash', p_reference: null });
+  assert.equal(pay.error, null, 'the sale itself must never fail on insufficient stock');
+
+  const { data: afterPay } = await admin.from('stock_items').select('on_hand').eq('id', beans.id).single();
+  assert.equal(afterPay.on_hand, -1, 'on_hand is allowed to go negative');
+
+  await cleanupOrder(orderId);
+  await admin.from('stock_items').update({ on_hand: beans.on_hand }).eq('id', beans.id);
+});
+
 // 7. Capacity: a pickup slot can't take more drinks than drinks_per_slot.
 test('capacity: a full pickup slot refuses a new order for it', async () => {
   const dow = new Date().getDay();
