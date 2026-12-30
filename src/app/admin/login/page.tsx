@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
+import { Button, Input } from '@/components/staff/ui';
 
 /**
  * Not a task on its own — task 2 needs a way into the admin at all.
@@ -28,7 +29,10 @@ export default function LoginPage({
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-staff-page">
-      <form action={signIn} className="w-full max-w-sm rounded-xl bg-staff-card p-8 shadow-sm">
+      <form
+        action={signIn}
+        className="w-full max-w-sm rounded-xl border-t-[3px] border-gold bg-staff-card p-8 shadow-sm"
+      >
         <input type="hidden" name="next" value={next} />
         <h1 className="font-display text-2xl text-staff-ink">Base 0 admin</h1>
         <p className="mt-1 text-sm text-staff-muted">Sign in to the queue.</p>
@@ -39,30 +43,21 @@ export default function LoginPage({
         )}
         <label className="mt-6 block text-sm font-medium text-staff-ink">
           Email
-          <input
-            name="email"
-            type="email"
-            autoComplete="username"
-            required
-            className="mt-1 h-11 w-full rounded-md border border-staff-line px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-staff-nav"
-          />
+          <Input name="email" type="email" autoComplete="username" required className="mt-1" />
         </label>
         <label className="mt-4 block text-sm font-medium text-staff-ink">
           Password
-          <input
+          <Input
             name="password"
             type="password"
             autoComplete="current-password"
             required
-            className="mt-1 h-11 w-full rounded-md border border-staff-line px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-staff-nav"
+            className="mt-1"
           />
         </label>
-        <button
-          type="submit"
-          className="mt-6 h-11 w-full cursor-pointer rounded-md bg-staff-nav text-sm font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-staff-nav"
-        >
+        <Button type="submit" className="mt-6 w-full">
           Sign in
-        </button>
+        </Button>
       </form>
     </main>
   );
