@@ -282,6 +282,35 @@ test('loyalty: a redeemed free drink earns no stamp', async () => {
   for (const id of ids) await cleanupOrder(id);
 });
 
+// S1: a tracked add-on (Extra Espresso Shot) deducts its ingredient, an
+// untracked one (Oatmilk Upgrade -- no matching stock_items row yet)
+// deducts nothing and does not error, and voiding returns the tracked one.
+test('stock: tracked add-on deducts and returns; untracked add-on is a silent no-op', async () => {
+  const { data: shotAddon } = await admin.from('addons').select('id').eq('name', 'Extra Espresso Shot').single();
+  const { data: oatAddon } = await admin.from('addons').select('id').eq('name', 'Oatmilk Upgrade').single();
+  const { data: beans } = await admin.from('stock_items').select('id, on_hand').eq('name', 'Arabica beans · house blend').single();
+
+  const { data: o } = await owner.client.rpc('staff_create_order', {
+    p_location_id: location.id, p_source: 'staff', p_customer_mobile: null,
+    p_items: [{ product_id: product.id, quantity: 1, addons: [{ addon_id: shotAddon.id }, { addon_id: oatAddon.id }] }],
+  });
+  const orderId = o[0].order_id;
+
+  const pay = await owner.client.rpc('staff_record_payment', { p_order_id: orderId, p_method: 'cash', p_reference: null });
+  assert.equal(pay.error, null, pay.error?.message);
+
+  const { data: afterPay } = await admin.from('stock_items').select('on_hand').eq('id', beans.id).single();
+  assert.equal(afterPay.on_hand, beans.on_hand - 18, 'extra shot must deduct 18g of beans');
+
+  const { error: voidErr } = await owner.client.rpc('staff_void_order', { p_order_id: orderId, p_reason: 'other' });
+  assert.equal(voidErr, null, voidErr?.message);
+
+  const { data: afterVoid } = await admin.from('stock_items').select('on_hand').eq('id', beans.id).single();
+  assert.equal(afterVoid.on_hand, beans.on_hand, 'voiding must return the 18g of beans');
+
+  await cleanupOrder(orderId);
+});
+
 // 7. Capacity: a pickup slot can't take more drinks than drinks_per_slot.
 test('capacity: a full pickup slot refuses a new order for it', async () => {
   const dow = new Date().getDay();
