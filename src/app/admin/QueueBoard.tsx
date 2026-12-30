@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/client';
 import { advanceOrderStatus, type OrderStatus } from '@/lib/actions/orders';
 import { recordPayment, approveReceipt, rejectReceipt } from '@/lib/actions/payments';
 import { getSignedReceiptUrl, isReferenceAlreadyUsed } from '@/lib/queries/queue';
+import { useOrdersRealtime } from '@/lib/hooks/useQueueRealtime';
+import { usePendingReceiptsRealtime } from '@/lib/hooks/usePendingReceiptsRealtime';
 import { formatPeso } from '@/lib/money';
 import { Button, Card, Input, Spinner } from '@/components/staff/ui';
 
@@ -17,8 +19,6 @@ export type QueueOrder = {
   placed_at: string;
   telegram_notify_failed_at: string | null;
 };
-
-const VISIBLE: OrderStatus[] = ['placed', 'accepted', 'preparing', 'ready'];
 
 const COLUMNS: { status: OrderStatus; title: string }[] = [
   { status: 'placed', title: 'New' },
@@ -59,63 +59,8 @@ export default function QueueBoard({
   const [rejected, setRejected] = useState<Record<string, string>>({});
   const [, startTransition] = useTransition();
 
-  useEffect(() => {
-    const channel = supabase
-      .channel('orders-queue')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'orders' },
-        (payload) => {
-          setOrders((current) => {
-            if (payload.eventType === 'DELETE') {
-              const old = payload.old as { id: string };
-              return current.filter((o) => o.id !== old.id);
-            }
-            const row = payload.new as QueueOrder;
-            if (!VISIBLE.includes(row.status)) {
-              return current.filter((o) => o.id !== row.id);
-            }
-            const exists = current.some((o) => o.id === row.id);
-            return exists
-              ? current.map((o) => (o.id === row.id ? row : o))
-              : [...current, row];
-          });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [supabase]);
-
-  useEffect(() => {
-    const channel = supabase
-      .channel('payments-queue')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'payments' },
-        (payload) => {
-          setReceipts((current) => {
-            if (payload.eventType === 'DELETE') {
-              const old = payload.old as { id: string };
-              return current.filter((r) => r.id !== old.id);
-            }
-            const row = payload.new as PendingReceipt & { state: string; method: string };
-            if (row.state !== 'pending' || row.method !== 'gcash_receipt') {
-              return current.filter((r) => r.id !== row.id);
-            }
-            const exists = current.some((r) => r.id === row.id);
-            return exists ? current.map((r) => (r.id === row.id ? row : r)) : [...current, row];
-          });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [supabase]);
+  useOrdersRealtime(supabase, setOrders);
+  usePendingReceiptsRealtime(supabase, setReceipts);
 
   function transition(order: QueueOrder, to: OrderStatus) {
     if (pending.has(order.id)) return; // already moving — no-op, not a retry
