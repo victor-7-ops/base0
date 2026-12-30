@@ -337,6 +337,185 @@ test('stock: a sale is never blocked by insufficient stock, even one unit short'
   await admin.from('stock_items').update({ on_hand: beans.on_hand }).eq('id', beans.id);
 });
 
+// Coverage pass: GCash receipt flow (public_submit_receipt,
+// staff_approve_receipt, staff_reject_receipt) -- the three untested
+// functions directly on the GCash payment path.
+test('receipt flow: submit then approve moves the order to preparing', async () => {
+  const { data: o } = await createOrder(barista.client);
+  const orderId = o[0].order_id;
+  const pub = createClient(URL, ANON_KEY, { auth: { persistSession: false } });
+
+  const ref = `TEST-RCPT-${Date.now()}`;
+  const submit = await pub.rpc('public_submit_receipt', { p_order_id: orderId, p_reference: ref, p_receipt_url: 'receipts/test.jpg' });
+  assert.equal(submit.error, null, submit.error?.message);
+
+  // A second submission while one is pending must be refused.
+  const dupSubmit = await pub.rpc('public_submit_receipt', { p_order_id: orderId, p_reference: `${ref}-2`, p_receipt_url: 'receipts/test2.jpg' });
+  assert.notEqual(dupSubmit.error, null, 'a second receipt while one is pending must be refused');
+
+  const { data: payment } = await admin.from('payments').select('id').eq('order_id', orderId).eq('state', 'pending').single();
+
+  const approve = await barista.client.rpc('staff_approve_receipt', { p_payment_id: payment.id }).single();
+  assert.equal(approve.error, null, approve.error?.message);
+  assert.equal(approve.data.order_moved, true);
+  assert.equal(approve.data.already_paid, false);
+
+  const { data: order } = await admin.from('orders').select('status').eq('id', orderId).single();
+  assert.equal(order.status, 'preparing');
+
+  await cleanupOrder(orderId);
+});
+
+test('receipt flow: rejecting a receipt leaves the order unpaid and the payment rejected', async () => {
+  const { data: o } = await createOrder(barista.client);
+  const orderId = o[0].order_id;
+  const pub = createClient(URL, ANON_KEY, { auth: { persistSession: false } });
+
+  const submit = await pub.rpc('public_submit_receipt', { p_order_id: orderId, p_reference: `TEST-RCPT-REJ-${Date.now()}`, p_receipt_url: 'receipts/test.jpg' });
+  assert.equal(submit.error, null, submit.error?.message);
+  const { data: payment } = await admin.from('payments').select('id').eq('order_id', orderId).eq('state', 'pending').single();
+
+  const { error } = await barista.client.rpc('staff_reject_receipt', { p_payment_id: payment.id, p_reason: 'amount_mismatch', p_note: 'test' });
+  assert.equal(error, null, error?.message);
+
+  const { data: rejected } = await admin.from('payments').select('state, rejected_reason').eq('id', payment.id).single();
+  assert.equal(rejected.state, 'rejected');
+  assert.equal(rejected.rejected_reason, 'amount_mismatch');
+
+  const { data: order } = await admin.from('orders').select('status').eq('id', orderId).single();
+  assert.equal(order.status, 'accepted', 'a rejected receipt must not move the order');
+
+  await cleanupOrder(orderId);
+});
+
+// Coverage pass: inventory flow (staff_receive_stock, staff_count_stock,
+// staff_log_waste) -- the three untested functions that write on_hand.
+test('inventory: receive adds stock, count corrects to the counted value, waste subtracts', async () => {
+  const { data: beans } = await admin.from('stock_items').select('id, on_hand').eq('name', 'Arabica beans · house blend').single();
+  const start = beans.on_hand;
+
+  const receive = await barista.client.rpc('staff_receive_stock', {
+    p_stock_item_id: beans.id, p_quantity: 500, p_total_paid_cents: 10000, p_supplier: 'Test Supplier', p_reference: 'TEST-PO-1',
+  });
+  assert.equal(receive.error, null, receive.error?.message);
+  let { data: afterReceive } = await admin.from('stock_items').select('on_hand').eq('id', beans.id).single();
+  assert.equal(afterReceive.on_hand, start + 500);
+
+  const count = await barista.client.rpc('staff_count_stock', { p_stock_item_id: beans.id, p_counted_qty: start + 100 });
+  assert.equal(count.error, null, count.error?.message);
+  let { data: afterCount } = await admin.from('stock_items').select('on_hand').eq('id', beans.id).single();
+  assert.equal(afterCount.on_hand, start + 100, 'count must correct on_hand to exactly the counted value');
+
+  const waste = await barista.client.rpc('staff_log_waste', { p_stock_item_id: beans.id, p_quantity: 30, p_reason: 'spilled' });
+  assert.equal(waste.error, null, waste.error?.message);
+  let { data: afterWaste } = await admin.from('stock_items').select('on_hand').eq('id', beans.id).single();
+  assert.equal(afterWaste.on_hand, start + 70);
+
+  // Restore so this test is independent of run order.
+  await admin.from('stock_items').update({ on_hand: start }).eq('id', beans.id);
+});
+
+// Coverage pass: web order status + Telegram plumbing (public_get_order,
+// public_available_slots, public_consume_notify_token,
+// public_set_telegram_message_id, public_mark_telegram_notify_failed).
+test('web order plumbing: get_order, available_slots, notify token, telegram message id', async () => {
+  const dow = new Date().getDay();
+  await admin.from('opening_hours').upsert(
+    { location_id: location.id, day_of_week: dow, online_open: '00:00', online_close: '23:59' },
+    { onConflict: 'location_id,day_of_week' },
+  );
+  const slot = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const pub = createClient(URL, ANON_KEY, { auth: { persistSession: false } });
+
+  const slots = await pub.rpc('public_available_slots', { p_location_id: location.id });
+  assert.equal(slots.error, null, slots.error?.message);
+  assert.ok(Array.isArray(slots.data) && slots.data.length > 0, 'must return at least one open slot');
+  assert.ok(slots.data[0].capacity > 0);
+
+  const placed = await pub.rpc('public_place_order', {
+    p_location_id: location.id, p_customer_name: 'Test Plumbing', p_customer_mobile: null,
+    p_pickup_slot: slot, p_items: [{ product_id: product.id, quantity: 1 }],
+  });
+  assert.equal(placed.error, null, placed.error?.message);
+  const orderId = placed.data[0].order_id;
+
+  const got = await pub.rpc('public_get_order', { p_order_id: orderId }).single();
+  assert.equal(got.error, null, got.error?.message);
+  assert.equal(got.data.customer_name, 'Test Plumbing');
+  assert.equal(got.data.items.length, 1);
+
+  const { data: token } = await admin.from('orders').select('notify_token').eq('id', orderId).single();
+  const consumed = await pub.rpc('public_consume_notify_token', { p_order_id: orderId, p_token: token.notify_token });
+  assert.equal(consumed.error, null, consumed.error?.message);
+  const reused = await pub.rpc('public_consume_notify_token', { p_order_id: orderId, p_token: token.notify_token });
+  assert.equal(reused.error, null);
+  assert.equal(reused.data, null, 'a notify token must be usable only once');
+
+  const setMsg = await admin.rpc('public_set_telegram_message_id', { p_order_id: orderId, p_message_id: 12345 });
+  assert.equal(setMsg.error, null, setMsg.error?.message);
+  const markFailed = await admin.rpc('public_mark_telegram_notify_failed', { p_order_id: orderId });
+  assert.equal(markFailed.error, null, markFailed.error?.message);
+  const { data: afterTelegram } = await admin.from('orders').select('telegram_message_id, telegram_notify_failed_at').eq('id', orderId).single();
+  assert.equal(afterTelegram.telegram_message_id, 12345);
+  assert.notEqual(afterTelegram.telegram_notify_failed_at, null);
+
+  await cleanupOrder(orderId);
+});
+
+// Coverage pass: expire_unpaid_orders' money side (the voided-zero payment
+// row it writes alongside the status flip).
+test('expire: an order left unpaid past the pay window gets a 0 void payment', async () => {
+  const { data: o } = await createOrder(barista.client);
+  const orderId = o[0].order_id;
+  const { data: settings } = await admin.from('store_settings').select('pay_window_minutes').single();
+  const minutesAgo = (settings.pay_window_minutes || 30) + 5;
+  await admin.from('orders').update({ accepted_at: new Date(Date.now() - minutesAgo * 60000).toISOString() }).eq('id', orderId);
+
+  const { error } = await barista.client.rpc('expire_unpaid_orders');
+  assert.equal(error, null, error?.message);
+
+  const { data: order } = await admin.from('orders').select('status').eq('id', orderId).single();
+  assert.equal(order.status, 'expired');
+  const { data: payment } = await admin.from('payments').select('state, amount_cents').eq('order_id', orderId).single();
+  assert.equal(payment.state, 'voided');
+  assert.equal(payment.amount_cents, 0);
+
+  await cleanupOrder(orderId);
+});
+
+// Coverage pass: reset_daily_availability / trg_reset_availability_on_close
+// -- a sold-out drink must come back automatically at day close.
+test('day close: a sold-out drink is marked available again', async () => {
+  await admin.from('location_products').update({ available: false, sold_out_at: new Date().toISOString() })
+    .eq('location_id', location.id).eq('product_id', product.id);
+
+  const today = new Date().toISOString().slice(0, 10);
+  await admin.from('day_closes').delete().eq('location_id', location.id).eq('business_date', today);
+
+  const { error } = await owner.client.rpc('staff_close_day', {
+    p_location_id: location.id, p_cash_counted_cents: 0, p_gcash_received_cents: 0, p_note: 'coverage test',
+  });
+  assert.equal(error, null, error?.message);
+
+  const { data: after } = await admin.from('location_products').select('available, sold_out_at')
+    .eq('location_id', location.id).eq('product_id', product.id).single();
+  assert.equal(after.available, true);
+  assert.equal(after.sold_out_at, null);
+});
+
+// Coverage pass: the two stakeholder read-only reports. A smoke test --
+// the numbers they aggregate are already proven correct by the day-close
+// arithmetic test; this only confirms the reports run and return shaped data.
+test('stakeholder reports: sales summary and day closes return shaped data', async () => {
+  const summary = await barista.client.rpc('stakeholder_sales_summary').single();
+  assert.equal(summary.error, null, summary.error?.message);
+  assert.ok(typeof summary.data.today_revenue_cents === 'number');
+
+  const closes = await barista.client.rpc('stakeholder_day_closes');
+  assert.equal(closes.error, null, closes.error?.message);
+  assert.ok(Array.isArray(closes.data));
+});
+
 // 7. Capacity: a pickup slot can't take more drinks than drinks_per_slot.
 test('capacity: a full pickup slot refuses a new order for it', async () => {
   const dow = new Date().getDay();
