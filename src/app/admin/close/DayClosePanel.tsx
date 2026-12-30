@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { closeDay as closeDayAction } from '@/lib/actions/day-close';
 import { formatPeso, parsePeso } from '@/lib/money';
 import { Button, Spinner } from '@/components/staff/ui';
 
@@ -56,20 +57,16 @@ export default function DayClosePanel({
     // recomputes every recorded total from orders/payments itself and derives
     // the business date and staff id server-side. Only the physically-counted
     // drawer amounts and the note are genuinely client input.
-    const { error: closeErr } = await supabase.rpc('staff_close_day', {
-      p_location_id: locationId,
-      p_cash_counted_cents: cashCountedCents,
-      p_gcash_received_cents: gcashReceivedCents,
-      p_note: note.trim() || null,
+    const { error: closeErr } = await closeDayAction(supabase, {
+      locationId,
+      cashCountedCents,
+      gcashReceivedCents,
+      note: note.trim() || null,
     });
 
     if (closeErr) {
       setBusy(false);
-      setError(
-        closeErr.code === '23505'
-          ? 'Today is already closed.'
-          : (closeErr.message ?? 'Could not close the day.'),
-      );
+      setError(closeErr);
       return;
     }
 

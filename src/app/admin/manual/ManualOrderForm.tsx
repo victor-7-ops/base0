@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatPeso, sum } from '@/lib/money';
 import { recordPayment } from '@/lib/actions/payments';
+import { createStaffOrder } from '@/lib/actions/orders';
 import { Button, Input, Spinner } from '@/components/staff/ui';
 
 export type ManualProduct = {
@@ -62,19 +63,17 @@ export default function ManualOrderForm({
     // AUDIT-11 finding 3: prices now come from the server's own read of
     // `products` at insert time (staff_create_order), not from whatever
     // this screen happened to have in memory.
-    const { data, error: orderErr } = await supabase.rpc('staff_create_order', {
-      p_location_id: locationId,
-      p_source: 'staff',
-      p_customer_mobile: null,
-      p_items: lines.map((l) => ({ product_id: l.product.id, quantity: l.qty, addons: [] })),
-      p_idempotency_key: idempotencyKey.current,
+    const { order, error: orderErr } = await createStaffOrder(supabase, {
+      locationId,
+      customerMobile: null,
+      items: lines.map((l) => ({ product_id: l.product.id, quantity: l.qty, addons: [] })),
+      idempotencyKey: idempotencyKey.current,
     });
-    if (orderErr || !data?.[0]) {
+    if (orderErr || !order) {
       setBusy(false);
-      setError(orderErr?.message ?? 'Could not create the order.');
+      setError(orderErr ?? 'Could not create the order.');
       return;
     }
-    const order = data[0];
 
     const result = await recordPayment(supabase, {
       orderId: order.order_id,

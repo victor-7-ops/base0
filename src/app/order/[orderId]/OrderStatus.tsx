@@ -3,23 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { getOrderStatus, type OrderStatusRow as OrderRow } from '@/lib/queries/order-status';
+import { submitPaymentReceipt } from '@/lib/actions/payments';
 import { formatPeso } from '@/lib/money';
-
-type OrderRow = {
-  short_code: string;
-  status: string;
-  customer_name: string;
-  total_cents: number;
-  pickup_slot_start: string | null;
-  declined_reason: string | null;
-  gcash_account_name: string | null;
-  gcash_account_number: string | null;
-  gcash_qr_url: string | null;
-  payment_state: string | null;
-  payment_rejected_reason: string | null;
-  payment_rejected_note: string | null;
-  pay_window_minutes: number;
-};
 
 export default function OrderStatus({ orderId }: { orderId: string }) {
   const supabase = useMemo(() => createClient(), []);
@@ -30,8 +16,7 @@ export default function OrderStatus({ orderId }: { orderId: string }) {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const { data } = await supabase.rpc('public_get_order', { p_order_id: orderId });
-    setOrder(data?.[0] ?? null);
+    setOrder(await getOrderStatus(supabase, orderId));
   }, [supabase, orderId]);
 
   useEffect(() => {
@@ -45,25 +30,14 @@ export default function OrderStatus({ orderId }: { orderId: string }) {
     setSubmitting(true);
     setError(null);
 
-    const path = `${orderId}-${Date.now()}.${file.name.split('.').pop()}`;
-    const { error: uploadErr } = await supabase.storage.from('receipts').upload(path, file);
-    if (uploadErr) {
-      setSubmitting(false);
-      setError(uploadErr.message);
-      return;
-    }
-
-    // AUDIT-5 finding 1: `receipts` is a private bucket (payment screenshots,
-    // rule: never a public record). Store the path, not a public URL that
-    // 400s — staff fetch a signed URL for it at render time.
-    const { error: rpcErr } = await supabase.rpc('public_submit_receipt', {
-      p_order_id: orderId,
-      p_reference: reference.trim(),
-      p_receipt_url: path,
+    const { error: submitErr } = await submitPaymentReceipt(supabase, {
+      orderId,
+      reference: reference.trim(),
+      file,
     });
     setSubmitting(false);
-    if (rpcErr) {
-      setError(rpcErr.message);
+    if (submitErr) {
+      setError(submitErr);
       return;
     }
     load();

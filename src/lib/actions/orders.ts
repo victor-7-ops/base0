@@ -31,3 +31,23 @@ export async function advanceOrderStatus(
 export async function expireUnpaidOrders(supabase: SupabaseClient): Promise<void> {
   await supabase.rpc('expire_unpaid_orders');
 }
+
+export async function createStaffOrder(
+  supabase: SupabaseClient,
+  args: {
+    locationId: string;
+    customerMobile: string | null;
+    items: { product_id: string; quantity: number; addons: unknown[] }[];
+    idempotencyKey: string;
+  },
+): Promise<{ order: { order_id: string; short_code: string } | null; error: string | null }> {
+  const { data, error } = await supabase.rpc('staff_create_order', {
+    p_location_id: args.locationId,
+    p_source: 'staff',
+    p_customer_mobile: args.customerMobile,
+    p_items: args.items,
+    p_idempotency_key: args.idempotencyKey,
+  });
+  if (error || !data?.[0]) return { order: null, error: error?.message ?? 'Could not create the order.' };
+  return { order: data[0], error: null };
+}

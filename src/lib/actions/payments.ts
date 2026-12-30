@@ -64,3 +64,26 @@ export async function rejectReceipt(
   });
   if (error) throw error;
 }
+
+/**
+ * Customer-facing: upload a receipt screenshot to the private `receipts`
+ * bucket, then submit its path and GCash reference against the order.
+ * AUDIT-5 finding 1: `receipts` stays private, so this stores a path, not
+ * a public URL.
+ */
+export async function submitPaymentReceipt(
+  supabase: SupabaseClient,
+  args: { orderId: string; reference: string; file: File },
+): Promise<{ error: string | null }> {
+  const path = `${args.orderId}-${Date.now()}.${args.file.name.split('.').pop()}`;
+  const { error: uploadErr } = await supabase.storage.from('receipts').upload(path, args.file);
+  if (uploadErr) return { error: uploadErr.message };
+
+  const { error: rpcErr } = await supabase.rpc('public_submit_receipt', {
+    p_order_id: args.orderId,
+    p_reference: args.reference,
+    p_receipt_url: path,
+  });
+  if (rpcErr) return { error: rpcErr.message };
+  return { error: null };
+}
