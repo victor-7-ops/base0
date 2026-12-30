@@ -12,7 +12,6 @@ const path = require('path');
 const ALLOWLIST = new Set([
   'src/app/admin/close/DayClosePanel.tsx',
   'src/app/admin/layout.tsx',
-  'src/app/admin/loyalty/LoyaltyPanel.tsx',
   'src/app/admin/manual/ManualOrderForm.tsx',
   'src/app/admin/page.tsx',
   'src/app/admin/QueueBoard.tsx',

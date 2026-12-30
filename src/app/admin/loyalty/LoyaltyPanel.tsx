@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { redeemLoyalty } from '@/lib/actions/loyalty';
 import { Button, Spinner } from '@/components/staff/ui';
 
 export type LoyaltyOrder = {
@@ -34,13 +35,10 @@ export default function LoyaltyPanel({
     // client-supplied staffId. `staff_redeem_loyalty` does all four
     // atomically, deriving the staff id from auth.uid() and re-checking
     // the free-due standing itself rather than trusting o.needed.
-    const { error } = await supabase.rpc('staff_redeem_loyalty', {
-      p_order_id: o.id,
-      p_mobile: o.mobile,
-    });
+    const { error } = await redeemLoyalty(supabase, { orderId: o.id, mobile: o.mobile });
     if (error) {
       setBusyId(null);
-      setError(error.message);
+      setError(error);
       return;
     }
 
