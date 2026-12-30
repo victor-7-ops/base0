@@ -46,3 +46,34 @@ export function Spinner() {
     </svg>
   );
 }
+
+export function LoadingState({ label = 'Loading…' }: { label?: string }) {
+  return (
+    <div role="status" className="flex items-center gap-2 py-6 text-sm text-staff-muted">
+      <Spinner />
+      <span>{label}</span>
+    </div>
+  );
+}
+
+export function EmptyState({ message }: { message: string }) {
+  return (
+    <div className="rounded-lg bg-staff-card p-6 text-center text-sm text-staff-muted">{message}</div>
+  );
+}
+
+export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="rounded-lg border-[1.5px] border-staff-danger bg-staff-card p-4 text-sm text-staff-danger"
+    >
+      <p>{message}</p>
+      {onRetry && (
+        <Button variant="danger" className="mt-3" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}

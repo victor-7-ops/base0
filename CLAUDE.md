@@ -64,6 +64,10 @@ it probably doesn't — check `BUILD-PHASE-1.md` and ask.
     evaluates every permissive policy on a table to OR them, so a missing
     EXECUTE on a function one policy calls can break every other policy's
     SELECT too. Decided Phase 5/6 after the anon-RLS outage.
+11. **Two token pairs fall short of 4.5:1 contrast: dark `muted` on `green`
+    (4.45) and light `good` on `page` (4.31).** Both are restricted to large
+    text (≥24px, or ≥19px bold) — never body copy. Decided Phase 8 (Milestone 1)
+    rather than darkening the tokens, to keep the palette exactly as designed.
 
 ## Conventions
 
