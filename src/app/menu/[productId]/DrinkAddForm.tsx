@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatPeso } from '@/lib/money';
 import { addToCart } from '@/lib/cart';
+import { Button } from '@/components/shop/ui';
 
 type Addon = { id: string; name: string; price_cents: number };
 
@@ -94,14 +95,9 @@ export default function DrinkAddForm({
             +
           </button>
         </div>
-        <button
-          type="button"
-          onClick={add}
-          disabled={!available}
-          className="h-11 flex-grow cursor-pointer rounded-lg bg-gold text-sm font-semibold text-gold-on tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        <Button onClick={add} disabled={!available} className="flex-grow tabular-nums">
           {!available ? 'Sold out today' : added ? 'Added' : `Add · ${formatPeso(total)}`}
-        </button>
+        </Button>
       </div>
     </>
   );
