@@ -33,7 +33,13 @@ it probably doesn't — check `BUILD-PHASE-1.md` and ask.
 ## Rules that are not negotiable
 
 1. **Money is integer centavos.** Never floats, anywhere, not even in display
-   helpers.
+   helpers. Documented exception: `stock_items.cost_cents_per_unit` is
+   `numeric`, because cost per gram/ml of an ingredient is genuinely
+   fractional. `deduct_stock_for_order`/`order_stock_usage` round to the
+   nearest centavo per recipe line before writing a `stock_movements.value_cents`
+   row, so COGS can accumulate small rounding drift across lines — accepted
+   as informational cost tracking, not money actually moving (no `payments`
+   row is ever non-integer). Decided Phase 6 (S3).
 2. **Copy prices onto `order_items` at order time.** Never join to `products`
    for a historical price. A price change must not rewrite last week's receipts.
 3. **Hot and iced are separate products.** Size is fixed per category — 12oz

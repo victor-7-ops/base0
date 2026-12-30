@@ -92,7 +92,8 @@ test('void: barista cannot void a paid order (owner-only, DB-enforced)', async (
   assert.equal(pay.error, null, pay.error?.message);
 
   const { error } = await barista.client.rpc('staff_void_order', { p_order_id: orderId, p_reason: 'other' });
-  assert.notEqual(error, null); // CHECK constraint paid_void_needs_approval rejects it
+  assert.notEqual(error, null);
+  assert.match(error.message, /owner approval/, 'Phase 6 S4: must get a clear message, not a raw constraint error'); // paid_void_needs_approval is still the backstop
 
   const { data: order } = await admin.from('orders').select('status').eq('id', orderId).single();
   assert.notEqual(order.status, 'voided'); // the void never landed
