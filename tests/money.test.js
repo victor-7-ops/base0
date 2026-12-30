@@ -201,6 +201,60 @@ test('loyalty accrual: free_due fires on exactly the Nth order', async () => {
   for (const id of orderIds) await cleanupOrder(id);
 });
 
+// 6b. Phase 6 L1/L2/L4: loyalty_standing is floor(stamps/N) > redemptions,
+// not stamps % N -- and voiding a redeemed order returns the entitlement.
+test('loyalty redemption: floor/redemptions math, double-redeem blocked, void returns entitlement', async () => {
+  const { data: settings } = await admin.from('store_settings').select('loyalty_orders_needed').single();
+  const N = settings.loyalty_orders_needed;
+  const mobile = `09${Date.now()}`.slice(0, 11);
+
+  async function addStamps(count) {
+    const ids = [];
+    for (let i = 0; i < count; i++) {
+      const { data: o } = await createOrder(barista.client, { mobile });
+      ids.push(o[0].order_id);
+      const pay = await barista.client.rpc('staff_record_payment', { p_order_id: o[0].order_id, p_method: 'cash', p_reference: null });
+      assert.equal(pay.error, null, pay.error?.message);
+    }
+    return ids;
+  }
+
+  // N stamps, 0 redemptions -> due.
+  const firstBatch = await addStamps(N);
+  let standing = (await barista.client.rpc('loyalty_standing', { p_mobile: mobile }).single()).data;
+  assert.equal(standing.free_due, true, `${N} stamps, 0 redemptions should be due`);
+
+  // Redeem -> not due (this is the bug: old code stayed due forever).
+  const { data: freeOrder } = await createOrder(owner.client, { mobile });
+  const freeOrderId = freeOrder[0].order_id;
+  const { error: redeemErr } = await owner.client.rpc('staff_redeem_loyalty', { p_order_id: freeOrderId, p_mobile: mobile });
+  assert.equal(redeemErr, null, redeemErr?.message);
+  standing = (await barista.client.rpc('loyalty_standing', { p_mobile: mobile }).single()).data;
+  assert.equal(standing.free_due, false, 'should not be due immediately after redeeming');
+
+  // Second redemption attempt right after -> raises.
+  const { data: secondFree } = await createOrder(owner.client, { mobile });
+  const { error: secondRedeemErr } = await owner.client.rpc('staff_redeem_loyalty', { p_order_id: secondFree[0].order_id, p_mobile: mobile });
+  assert.notEqual(secondRedeemErr, null, 'a second redemption with no new stamps must raise');
+  await cleanupOrder(secondFree[0].order_id);
+
+  // Add stamps up to 2N total -> 1 redemption so far, floor(2N/N)=2 > 1 -> due.
+  const secondBatch = await addStamps(N);
+  standing = (await barista.client.rpc('loyalty_standing', { p_mobile: mobile }).single()).data;
+  assert.equal(standing.free_due, true, `2*${N} stamps, 1 redemption should be due (floor(2N/N)=2 > 1)`);
+
+  // Void the redeemed free order -> entitlement returns (redemption row gone).
+  const { error: voidErr } = await owner.client.rpc('staff_void_order', { p_order_id: freeOrderId, p_reason: 'other' });
+  assert.equal(voidErr, null, voidErr?.message);
+  const { data: redemptionsAfterVoid } = await admin.from('loyalty_redemptions').select('id').eq('order_id', freeOrderId);
+  assert.equal(redemptionsAfterVoid.length, 0, 'voiding a redeemed order must delete its redemption row');
+
+  await admin.from('loyalty_stamps').delete().eq('mobile', mobile);
+  await admin.from('loyalty_redemptions').delete().eq('mobile', mobile);
+  for (const id of [...firstBatch, ...secondBatch]) await cleanupOrder(id);
+  await cleanupOrder(freeOrderId);
+});
+
 // 7. Capacity: a pickup slot can't take more drinks than drinks_per_slot.
 test('capacity: a full pickup slot refuses a new order for it', async () => {
   const dow = new Date().getDay();
