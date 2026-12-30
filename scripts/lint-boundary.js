@@ -11,31 +11,19 @@ const path = require('path');
 
 const ALLOWLIST = new Set([
   'src/app/admin/close/DayClosePanel.tsx',
-  'src/app/admin/close/page.tsx',
   'src/app/admin/inventory/InventoryTable.tsx',
-  'src/app/admin/inventory/page.tsx',
   'src/app/admin/layout.tsx',
   'src/app/admin/locations/LocationsPanel.tsx',
-  'src/app/admin/locations/page.tsx',
   'src/app/admin/loyalty/LoyaltyPanel.tsx',
-  'src/app/admin/loyalty/page.tsx',
   'src/app/admin/manual/ManualOrderForm.tsx',
-  'src/app/admin/manual/page.tsx',
   'src/app/admin/menu/MenuTable.tsx',
-  'src/app/admin/menu/page.tsx',
   'src/app/admin/page.tsx',
   'src/app/admin/QueueBoard.tsx',
-  'src/app/admin/recipes/page.tsx',
   'src/app/admin/recipes/RecipeEditor.tsx',
-  'src/app/admin/settings/page.tsx',
   'src/app/admin/settings/SettingsForm.tsx',
   'src/app/checkout/page.tsx',
   'src/app/kiosk/KioskApp.tsx',
-  'src/app/kiosk/page.tsx',
-  'src/app/menu/page.tsx',
-  'src/app/menu/[productId]/page.tsx',
   'src/app/order/[orderId]/OrderStatus.tsx',
-  'src/app/page.tsx',
 ]);
 
 const ROOT = path.join(__dirname, '..', 'src', 'app');

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { formatPeso } from '@/lib/money';
+import { getPublicMenu } from '@/lib/queries/public-menu';
 
 /**
  * Public menu. Board: Menu. Anonymous, read-only — no cart yet (task 2).
@@ -12,40 +13,10 @@ export default async function MenuPage({
   searchParams: { category?: string };
 }) {
   const supabase = createClient();
-
-  const { data: location } = await supabase
-    .from('locations')
-    .select('id')
-    .eq('kind', 'shop')
-    .eq('active', true)
-    .limit(1)
-    .single();
-
-  const { data: categories } = await supabase
-    .from('categories')
-    .select('id, name, size_label, sort_order')
-    .eq('archived', false)
-    .order('sort_order', { ascending: true });
-
-  const active = categories?.find((c) => c.id === searchParams.category) ?? categories?.[0];
-
-  const { data: products } = active
-    ? await supabase
-        .from('products')
-        .select('id, name, description, price_cents, category_id')
-        .eq('category_id', active.id)
-        .eq('archived', false)
-        .order('name', { ascending: true })
-    : { data: [] };
-
-  const { data: availability } = location
-    ? await supabase
-        .from('location_products')
-        .select('product_id, available')
-        .eq('location_id', location.id)
-    : { data: [] };
-
-  const availableMap = new Map((availability ?? []).map((a) => [a.product_id, a.available]));
+  const { categories, active, products, availableMap } = await getPublicMenu(
+    supabase,
+    searchParams.category,
+  );
 
   return (
     <main className="flex min-h-screen flex-col bg-shop-page text-shop-ink">
@@ -59,7 +30,7 @@ export default async function MenuPage({
       </div>
 
       <nav aria-label="Categories" className="flex gap-2 overflow-x-auto px-5 py-3.5">
-        {(categories ?? []).map((c) => {
+        {categories.map((c) => {
           const isActive = c.id === active?.id;
           return (
             <Link
@@ -86,7 +57,7 @@ export default async function MenuPage({
           </div>
         )}
 
-        {(products ?? []).map((p) => {
+        {products.map((p) => {
           const available = availableMap.get(p.id) ?? true;
           const card = (
             <div

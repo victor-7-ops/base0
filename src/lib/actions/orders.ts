@@ -26,3 +26,8 @@ export async function advanceOrderStatus(
   if (error) throw error;
   return (data as number) > 0;
 }
+
+/** Opportunistic expiry sweep, run whenever a barista opens the queue. */
+export async function expireUnpaidOrders(supabase: SupabaseClient): Promise<void> {
+  await supabase.rpc('expire_unpaid_orders');
+}

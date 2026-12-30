@@ -1,6 +1,8 @@
-import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
-import QueueBoard, { type QueueOrder } from './QueueBoard';
+import { createClient } from '@/lib/supabase/server';
+import { getQueueData } from '@/lib/queries/queue';
+import { expireUnpaidOrders } from '@/lib/actions/orders';
+import QueueBoard from './QueueBoard';
 
 /**
  * Task 2 in BUILD-PHASE-1.md. Design board: AdminDesktop, QueueCash.
@@ -9,6 +11,9 @@ import QueueBoard, { type QueueOrder } from './QueueBoard';
  * realtime, large tap targets, used one-handed mid-rush.
  *
  * Payment (QueueCash's cash/GCash buttons) is task 4 — not built here.
+ *
+ * Doesn't use lib/queries/auth's requireStaff(): a signed-in account with no
+ * staff row gets a message here, not a redirect loop back to login.
  */
 export default async function AdminPage() {
   const supabase = createClient();
@@ -38,24 +43,9 @@ export default async function AdminPage() {
   // swap for a scheduled Supabase Edge Function / Vercel Cron once hosted).
   // Opportunistic: runs whenever a barista opens the queue, which in
   // practice is constantly during a shift.
-  await supabase.rpc('expire_unpaid_orders');
+  await expireUnpaidOrders(supabase);
 
-  const { data: orders } = await supabase
-    .from('orders')
-    .select('id, short_code, status, source, total_cents, placed_at, telegram_notify_failed_at')
-    .in('status', ['placed', 'accepted', 'preparing', 'ready'])
-    .order('placed_at', { ascending: true });
-
-  const { data: pendingReceipts } = await supabase
-    .from('payments')
-    .select('id, order_id, reference, receipt_url, amount_cents')
-    .eq('state', 'pending')
-    .eq('method', 'gcash_receipt');
-
-  const { data: settings } = await supabase
-    .from('store_settings')
-    .select('gcash_account_name, gcash_account_number, gcash_qr_url')
-    .single();
+  const { orders, pendingReceipts, settings } = await getQueueData(supabase);
 
   return (
     <main className="p-6">
@@ -66,8 +56,8 @@ export default async function AdminPage() {
         </p>
       </div>
       <QueueBoard
-        initialOrders={(orders ?? []) as QueueOrder[]}
-        initialReceipts={pendingReceipts ?? []}
+        initialOrders={orders}
+        initialReceipts={pendingReceipts}
         gcashAccountName={settings?.gcash_account_name ?? null}
         gcashAccountNumber={settings?.gcash_account_number ?? null}
         gcashQrUrl={settings?.gcash_qr_url ?? null}

@@ -1,30 +1,14 @@
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { formatPeso } from '@/lib/money';
+import { getHomeData } from '@/lib/queries/home';
 
 /**
  * Public home. Board: Home. Anonymous, read-only — no cart yet (task 2).
  */
 export default async function Page() {
   const supabase = createClient();
-
-  const { data: location } = await supabase
-    .from('locations')
-    .select('id, name')
-    .eq('kind', 'shop')
-    .eq('active', true)
-    .limit(1)
-    .single();
-
-  const { data: isOpen } = location
-    ? await supabase.rpc('location_is_open', { p_location: location.id })
-    : { data: null };
-
-  const { data: popular } = await supabase
-    .from('products')
-    .select('id, name, price_cents')
-    .eq('archived', false)
-    .limit(3);
+  const { isOpen, popular } = await getHomeData(supabase);
 
   return (
     <main className="flex min-h-screen flex-col bg-shop-page text-shop-ink">
