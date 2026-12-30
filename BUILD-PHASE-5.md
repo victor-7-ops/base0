@@ -1,316 +1,278 @@
 # BUILD-PHASE-5 — deploy and go live
 
+**Revised 2026-12-30.** Supersedes the 2026-12-29 version: Supabase Pro declined,
+Task 1 re-solved without it, order revised, and two corrections to Phase 4 below.
+
 **Goal:** real customers, real money, with a way back if it goes wrong.
-**Shape:** infrastructure first, then a staged rollout — counter for a week, then
+**Shape:** infrastructure, then a three-stage rollout — counter for a week, then
 web ordering to a small audience, then public. Each stage has a gate.
 
-**Verified state at plan time (2026-12-29, live DB):**
+---
 
-| | |
-|---|---|
-| Migrations applied | 41 |
-| `orders` / `payments` / `day_closes` / `stock_movements` | 0 / 0 / 0 / 0 |
-| `staff` rows | 5 |
-| Supabase plan | **free** |
-| DB timezone | UTC — but `business_date` is Manila (see below) |
+## Corrections to BUILD-PHASE-4
 
-**Timezone handling is correct.** `orders.business_date` and
-`payments.business_date` both default to `(now() at time zone 'Asia/Manila')::date`,
-`staff_close_day` computes `v_business_date` the same way, and
-`day_closes` has `UNIQUE (location_id, business_date)` so a second close on one
-day raises rather than duplicating. Given the pop-up close-time timezone bug in
-the earlier audits, this was the first thing I checked. It's right.
+Two recommendations in Phase 4 Task 4 were wrong. Both came from the same error:
+treating a Supabase security-advisor warning as actionable without tracing call
+sites or accounting for how Postgres evaluates RLS policies.
 
-**One leftover:** `staff_close_day` hardcodes `orders_door` to `0` in its insert
-— the same shape as the `orders_online: 0` bug from Phase 3, in a different
-column. All kiosk orders go to `orders_counter`, so the door/counter tablet split
-isn't recorded anywhere. Fix or drop the column (Task 3).
+**4a.1 — `revoke execute on is_staff_at_least from anon` was wrong.** It took down
+the entire public `/menu` flow with permission-denied. Postgres evaluates *every*
+permissive policy on a table in order to OR them together, so an `anon` SELECT on
+`products` evaluates the manager-write policies too, and those call
+`is_staff_at_least`. No execute grant, no read. Fixed in migration 0048; grant
+confirmed restored. `tests/anon-rls.test.js` now covers the whole class, which is
+the better fix.
+
+**4a.2 — `revoke execute on expire_unpaid_orders from authenticated` is also
+wrong. Do not do it.** `src/app/admin/page.tsx:41` calls
+`supabase.rpc('expire_unpaid_orders')` on every admin dashboard load as an
+authenticated staff user. Revoking breaks the dashboard the same way the menu
+broke. Either leave the grant as it is (current live state: `anon` false,
+`authenticated` true — correct), or first move the sweep out of the page and rely
+solely on the cron, then revoke. Not the other way round.
+
+**Add to CLAUDE.md:** a Supabase advisor warning about `SECURITY DEFINER`
+reachability is not actionable on its own. In this schema those grants are
+load-bearing — for RLS policy evaluation and for real call sites. Trace callers
+and policy bodies before revoking any grant.
 
 ---
 
-## The gap this plan exists to close
+## Status
 
-**There is one Supabase project.** `bcshegvplnemjzcejwxt` has been dev, test and
-now production. The moment Vercel is connected, every preview deployment — every
-branch, every PR — points at that same database and writes real orders into it
-unless you prevent it. This is the biggest structural problem in front of you and
-it is not on your list. Task 1.
+**Done this phase**
+- Sentry live across all three Next.js runtimes, PII scrubbing verified.
+- RLS outage found and fixed (0048) + `tests/anon-rls.test.js` regression cover.
+- `next build` passes end to end for the first time; `tsc --noEmit` 0 errors.
+  (It had never fully run — `tsc` was tracking six files' worth of real errors
+  that `next build` would have hit on the first Vercel deploy.)
+- Kiosk product-tile "added" badge fixed.
+- Idempotency: `orders.idempotency_key` present, `public_place_order` honours it.
+- Privacy notice page built and linked from checkout.
+- First git history for the project: `github.com/victor-7-ops/base0`, public.
+- Security advisors clean.
+
+**Verified live, 2026-12-30:** 47 migrations · `anon` can execute
+`is_staff_at_least` (fix in place) · `idempotency_key` column present · 0 orders ·
+5 staff rows · free tier.
+
+**Decided against**
+- **Supabase Pro.** Consequences accepted and documented: no PITR, 1-day log
+  retention, `pg_dump` mandatory before every production migration, 7-day idle
+  auto-pause risk. Task 6 and Task 8 below are shaped around this.
+- **Preview deployments.** See Task 2.
 
 ---
 
-## Task 1 — Separate production from everything else **[user + Claude Code]**
+## Task 1 — Domain and GCash, started today **[user]**
 
-Decide before connecting Vercel.
+Both have lead time that cannot be compressed, and both block later tasks. Start
+them before anything else, in parallel with the rest.
 
-**Option A — Supabase branching (needs Pro).** Preview deployments get an
-ephemeral branch database, migrations run against it automatically, production is
-untouchable from a PR. Cleanest, and you need Pro anyway for Task 2.
-
-**Option B — a second project as staging.** A free `base0-staging` project,
-migrations applied to both. Costs nothing; costs you drift, because keeping two
-migration histories in step by hand is exactly the kind of chore that gets skipped
-at 11pm.
-
-**Option C — local only.** No remote staging; previews are disabled entirely and
-all testing stays on `supabase start`. Viable for a solo build, and honest. If you
-pick this, Vercel preview deployments must be turned **off**, not merely pointed
-somewhere else.
-
-Recommendation: A, since Pro is already needed for backups.
+1. **Register the domain.** `.ph` costs more and wants local presence; `.com` or
+   `.cafe` is simpler. DNS propagation and any verification take their own time.
+2. **GCash business account.** A personal wallet has monthly incoming limits a
+   cafe can hit. Verification can take days, and it gates taking real money. If
+   it stays a personal wallet, know the ceiling and what happens mid-month when
+   it's reached.
+3. **Authorize the Vercel MCP** (`/mcp`) so Claude Code can act on the project.
 
 **Acceptance criteria**
-- A preview deployment cannot reach the production database — demonstrated by
-  checking the preview's env vars, not assumed.
-- Production env vars exist only on the production branch/environment.
-- If C: preview deployments are disabled in the Vercel project settings.
+- Domain registered, nameservers reachable.
+- GCash account type confirmed, with the limit written down if personal.
+- Vercel MCP tools respond.
 
 ---
 
-## Task 2 — Supabase Pro **[user]**
+## Task 2 — Vercel project, previews off
 
-Three reasons, all of which bite only after real data exists:
+Preview deployments are the whole of the old Task 1. Without Pro there is no
+branching, and the cheap answer is better anyway: **turn previews off.**
 
-- **No PITR on free.** A bad migration or a mistaken `delete` in week three loses
-  the shop's entire sales history. Nothing else in this plan recovers from that.
-- **One day of log retention.** You cannot investigate this morning's incident
-  tomorrow morning. With Sentry skipped, logs are currently your only record.
-- **Projects pause after 7 days idle** — a holiday closure means the kiosk does
-  not boot on reopening day.
+Previews exist so people can review changes without touching production. You are
+solo, your local stack mirrors cloud exactly, and you test there. A preview
+environment would mean a second database to keep in migration-step for a review
+audience of one — and a second free project drifts the first time you're tired at
+11pm. Revisit only if a collaborator joins or PR previews become genuinely useful.
 
-~$25/month. Do it before the first real order: PITR only helps if it was already
-switched on.
+1. Create the project, connect the repo.
+2. **Disable preview deployments** in project settings. Not "point them
+   elsewhere" — off.
+3. Production env vars on production only.
+4. Region `sin1` (Singapore) — nearest to `ap-southeast-1` where the database
+   lives. The default US region adds roughly 200ms to every query, on every page
+   load.
+5. Custom domain, HTTPS, apex/`www` redirect.
+6. Confirm the Supabase cron still fires against production.
 
 **Acceptance criteria**
-- `get_organization` reports a paid plan.
-- PITR enabled, retention window noted in the runbook.
-- A restore has actually been performed once (Task 9).
+- No preview deployment can be created.
+- The domain serves the public menu over HTTPS.
+- Staff can sign in and load the queue on the production URL.
+- Vercel function region is `sin1`.
+- `cron.job` shows `expire-unpaid-orders` fired within the last 10 minutes.
 
 ---
 
-## Task 3 — Close the three carried-over items
+## Task 3 — Secrets: scope and rotate
 
-**3a — Idempotency (open decision 1).** Recommendation: **client-generated
-token**, not the time-window heuristic.
+**The repository is public now.** Check git history, not just the working tree —
+the first history was created this phase and anything committed into it is public
+permanently.
 
-The heuristic's failure mode is wrong for this business. At a coffee shop, two
-customers ordering the same drink within a few minutes is routine, not an
-anomaly — "2 Iced Spanish Latte, 90 seconds apart" is a Tuesday, and a heuristic
-that suppresses the second one loses a real sale and a real ₱95. False negatives
-are just as bad in the other direction. There's no window length that's right.
-
-A UUID minted when the cart is created, held in cart state, passed to
-`public_place_order` and `staff_create_order`, with a unique index on it, is
-exact: the same submission is idempotent, a genuinely new order is never
-suppressed. It covers the kiosk and staff-entry paths too, which the heuristic
-would need separate handling for. On success the client clears the token.
-
-- Add `orders.idempotency_key uuid`, unique.
-- Both RPCs: on conflict, return the existing order rather than raising.
-- Checkout, kiosk and manual entry all mint and send one.
-
-**3b — `tsc --noEmit`, 24 errors across 6 files.** Don't hand-write types at 24
-call sites. Run `supabase gen types typescript --project-id bcshegvplnemjzcejwxt
-> src/lib/database.types.ts`, type the client as
-`createClient<Database>(...)`, and the RPC return types resolve themselves. Add
-the generation command to `package.json` and re-run it whenever a migration
-changes a function signature.
-
-**3c — `orders_door` hardcoded to 0.** Either populate it (the kiosk needs to know
-which tablet it is — a per-device setting or a query param) or drop the column
-and stop pretending the split is recorded.
-
-**Acceptance criteria**
-- Submitting the same order twice with one token creates one order and returns the
-  same short code both times.
-- Two different carts with identical contents, 30 seconds apart, create two
-  orders.
-- `tsc --noEmit` exits clean.
-- `orders_door` either reflects reality or no longer exists.
-
----
-
-## Task 4 — Sentry **[user, then Claude Code]**
-
-You were right to decline inventing a DSN. Free tier is 5k errors/month, which is
-far more than this shop will generate.
-
-It matters more than it would elsewhere, because free-tier Supabase keeps logs for
-one day. Without Sentry, an incident on Saturday night is unrecoverable by Sunday
-morning — `console.error` into Vercel/Supabase logs is write-only in practice.
-
-1. **[user]** Create the account and project, get the DSN.
-2. Wire `@sentry/nextjs`, server and client.
-3. Scrub PII before send: customer name, mobile number, receipt URLs, staff email.
-4. Alert on: any server exception, any non-2xx from the Telegram API, any rejected
-   inbound webhook.
-
-**Acceptance criteria**
-- A deliberate test exception appears in Sentry within a minute, carrying no
-  customer name, mobile or receipt URL.
-- A broken bot token raises an alert, and the order still reaches the queue.
-
----
-
-## Task 5 — Telegram: production bot, separate from test
-
-`setWebhook` is global per bot token — one bot cannot serve both local dev and
-production. Two bots, always.
-
-1. **[user]** Create `@base0_ops_bot` (production). Keep the existing bot as the
-   test bot, pointed at your tunnel.
-2. **[user]** Create the production staff group; add the bot; get its `chat_id`.
-   The test bot stays in a separate test group.
-3. Production env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_EMAIL`,
-   `TELEGRAM_BOT_PASSWORD`, `TELEGRAM_WEBHOOK_SECRET` (new secret, not the dev
-   one), `TELEGRAM_CHAT_ID`.
-4. `setWebhook` on the production bot with the production URL **and**
-   `secret_token`. The Phase 3 header check is worthless if the webhook is
-   registered without a secret.
-5. The bot's staff account stays `barista` — it must not be able to approve a
-   void on a paid order.
-
-**Acceptance criteria**
-- `getWebhookInfo` on the production bot shows the production URL and a secret set.
-- A POST to the production webhook without the header returns 401.
-- A tap in the production group moves a production order; a tap in the test group
-  cannot touch production data.
-- `select role from staff where ...` confirms the bot is a barista.
-
----
-
-## Task 6 — Secrets and environment variables
-
-1. Inventory every secret: Supabase URL, anon key, service role key (confirm
-   nothing in the app uses it — rule 3), bot token, bot account password, webhook
-   secret, Sentry DSN.
-2. **Rotate anything that has been in a local `.env`, a chat window, or a log.**
-   Assume exposed; rotating is cheap.
-3. Vercel env vars scoped per environment. Production values on production only.
-4. Confirm `.env*` is gitignored and `git log -p` contains no secret — check the
-   history, not just the working tree.
-5. The bot's Supabase account password should be unique and long; it is a real
+1. `git log -p | grep` for each secret name and value pattern. If anything
+   appears, rotate it and treat the old value as burned; rewriting history on a
+   public repo does not un-publish it.
+2. Inventory: Supabase URL, anon key, service role key (confirm nothing in the app
+   uses it — rule 3), bot token, bot account password, webhook secret, Sentry DSN.
+3. Rotate anything that has been in a local `.env`, a chat window, or a log.
+   Rotating is cheap; assuming is not.
+4. Confirm `.env*` is gitignored.
+5. The bot's Supabase account password should be unique and long — it is a real
    credential for a real staff account.
 
 **Acceptance criteria**
-- No secret appears anywhere in git history.
-- A preview deployment holds no production secret.
-- Rotated keys work; old keys are revoked.
+- `git log -p` contains no secret, verified by search rather than recollection.
+- Rotated keys work; old keys revoked.
+- `.env*` ignored.
 
 ---
 
-## Task 7 — Vercel and domain **[user + Claude Code]**
+## Task 4 — Production Telegram bot **[user + Claude Code]**
 
-1. **[user]** Register the domain. `.ph` costs more and needs local presence;
-   a `.com` or `.cafe` is simpler. Decide before configuring DNS.
-2. Create the project, connect the repo, set production env vars.
-3. Custom domain, HTTPS, apex/`www` redirect.
-4. Set the production region to `sin1` (Singapore) — nearest to `ap-southeast-1`
-   where the database lives. The default US region adds ~200ms to every query on
-   every page load.
-5. Confirm the Supabase cron still fires against production.
+Independent of Tasks 2–3; can run in parallel. `setWebhook` is global per token,
+so one bot cannot serve both local dev and production. Two bots, always.
+
+1. **[user]** Create the production bot. The existing bot stays the test bot,
+   pointed at your tunnel.
+2. **[user]** Create the production staff group, add the bot, get its `chat_id`.
+   The test bot stays in a separate test group.
+3. Production env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_EMAIL`,
+   `TELEGRAM_BOT_PASSWORD`, `TELEGRAM_WEBHOOK_SECRET` (a new secret, not the dev
+   one), `TELEGRAM_CHAT_ID`.
+4. `setWebhook` on the production bot with the production URL **and**
+   `secret_token`. The header check from Phase 3 is worthless if the webhook is
+   registered without a secret.
+5. The bot's staff account stays `barista` — it must not be able to approve a void
+   on a paid order.
 
 **Acceptance criteria**
-- The domain serves the public menu over HTTPS.
-- Staff can sign in and load the queue on the production URL.
-- `cron.job` shows `expire-unpaid-orders` fired within the last 10 minutes.
-- Vercel function region is `sin1`.
+- `getWebhookInfo` shows the production URL and a secret set.
+- A POST without the header returns 401.
+- A tap in the production group moves a production order; the test group cannot
+  touch production data.
+- `select role from staff where ...` confirms barista.
 
 ---
 
-## Task 8 — Uptime monitoring **[user]**
+## Task 5 — Restore drill
 
-UptimeRobot free tier, 5-minute checks, on the public menu URL and `/admin/login`.
-Alert to Telegram or SMS. The point is finding out the site is down before a
-customer tells you, which Sentry does not cover — Sentry sees errors, not absence.
+**Moved earlier than originally planned, because Pro was declined.** PITR is gone;
+`pg_dump` is now the only recovery path, and an untested dump is a belief rather
+than a backup. Do this **before the first production migration**, not before
+launch.
+
+1. Take a `pg_dump` of production.
+2. Restore it into a scratch local database.
+3. Verify: row counts per table, a spot-check of products and prices, staff roles,
+   and that `day_closes` constraints survived.
+4. Time the whole thing and write the number into `RUNBOOK.md` — "how long are we
+   down" is the question that will be asked.
+5. Script the dump so it is one command, and put that command in `RUNBOOK.md`.
+
+**Two different failures, two procedures — both must be written down:**
+
+- **App rollback:** Vercel instant rollback to the previous deployment. Fast, no
+  data implications. Document the exact clicks so it can be done at 7am by someone
+  who did not write the code.
+- **Database rollback:** 47 forward-only migrations, no down migrations, and
+  writing them retroactively is not worth it. The procedure is: dump before every
+  production migration, and if one breaks production, restore the dump. That loses
+  everything since the dump — which is why **migrations run only after the day
+  close, never during trading hours** (rule 8).
 
 **Acceptance criteria**
-- Both URLs monitored, alert tested by deliberately triggering it.
+- A dump has been restored and verified at least once.
+- Restore duration recorded.
+- `RUNBOOK.md` covers app rollback, database restore, Telegram webhook
+  re-registration, and the dump command.
 
 ---
 
-## Task 9 — Backup and rollback runbook
+## Task 6 — Uptime monitoring
 
-Two different failures, two different procedures. Write both down.
+UptimeRobot free tier, 5-minute checks on the public menu URL and `/admin/login`,
+alerting to Telegram or SMS. Sentry sees errors; it does not see absence.
 
-**App rollback:** Vercel instant rollback to the previous deployment. Fast, safe,
-no data implications. Document the exact steps so they can be followed at 7am by
-someone who did not write the code.
-
-**Database rollback is the hard one.** 41 forward-only migrations; there are no
-down migrations and writing them retroactively is not worth it. The procedure is:
-
-1. Before any production migration, take a snapshot (`pg_dump`, or a PITR
-   restore point noted with a timestamp).
-2. If a migration breaks production, restore to that point — do not attempt to
-   hand-unwind a migration against live data.
-3. Accept that restoring loses orders placed since the snapshot. Which means:
-   **never migrate production during trading hours.** Migrations happen after the
-   day close, and the day close is the natural snapshot boundary.
-
-4. **Test a restore once, before launch.** An untested backup is a belief.
+**Side benefit worth the placement:** a check every five minutes against the public
+menu queries Supabase on every poll, which means the free-tier **7-day idle
+auto-pause cannot trigger**. The monitor doubles as a keep-alive, which covers the
+holiday-closure case you would otherwise have to remember.
 
 **Acceptance criteria**
-- `RUNBOOK.md` in the repo covers app rollback, database restore, Telegram
-  webhook re-registration, and who to call.
-- A restore to a branch has been performed and the data verified.
-- A documented rule that migrations run only after close.
+- Both URLs monitored; alert tested by deliberately triggering it.
+- Confirmed that the menu check actually reaches the database (not served
+  entirely from cache), or the keep-alive claim does not hold.
 
 ---
 
-## Task 10 — Things this list was missing
+## Task 7 — Real staff accounts and password protection **[user]**
 
-Not software, all of them capable of causing more trouble than a bug.
+The pair gates stage 1.
 
-**10a — GCash account type **[user]**.** A personal GCash wallet has monthly
-incoming limits a cafe can hit. Confirm the account is a business account, or
-know the ceiling and what happens when it's reached mid-month.
+1. The 5 current `staff` rows include test accounts. Create real accounts for real
+   people with their own passwords; remove the test ones.
+2. Confirm each person's role, particularly who is `owner` — that is who can
+   approve a void on a paid order.
+3. Enable leaked-password protection in the Auth dashboard. Outstanding across six
+   audit rounds; with real passwords it finally matters.
 
-**10b — Wrong-number payments **[user]**.** Customers send the right amount to the
-wrong number constantly. Decide the process before the first argument at the
-counter.
-
-**10c — BIR **[user]**.** This system is not the books of account. The day close
-is an internal reconciliation, not an official receipt. Make sure the shop still
-issues ORs and that nobody assumes `day_closes` satisfies BIR. Say so in writing
-in the handover notes — this is the kind of assumption that surfaces during an
-audit two years later.
-
-**10d — Data Privacy Act.** Checkout collects a name and mobile number. That
-needs a privacy notice saying what is collected, why, how long it's kept, and how
-to request deletion. A short page linked from checkout. Cheap now, awkward later.
-
-**10e — Receipt image retention.** Receipts accumulate in storage. Free tier is
-1GB. Decide a retention period (90 days is reasonable, and ties into the dispute
-process) and either automate deletion or diarise it.
-
-**10f — Real staff accounts.** The 5 current `staff` rows include test accounts.
-Create real accounts for real people with their own passwords, remove the test
-ones, and confirm each person's role is right — particularly who is `owner`,
-since that's who can approve a void on a paid order.
-
-**10g — Leaked-password protection **[user]**.** Dashboard toggle, 30 seconds,
-outstanding across five audit rounds. With real staff accounts (10f) it finally
-matters.
+**Acceptance criteria**
+- No test accounts remain in `staff`.
+- Each real person signs in and lands on the right screen for their role.
+- `get_advisors(security)` no longer reports
+  `auth_leaked_password_protection`.
 
 ---
 
-## Task 11 — Stage 1: counter only, one week
+## Task 8 — Written decisions **[user]**
+
+Not software. Each will cause more trouble than a bug if skipped.
+
+1. **Wrong-number payments.** Customers send the right amount to the wrong GCash
+   number constantly. Decide the process before the first argument at the counter.
+2. **BIR disclosure.** This system is not the books of account; the day close is
+   an internal reconciliation, not an official receipt. Put in writing that the
+   shop still issues ORs, so nobody assumes `day_closes` satisfies BIR. This is
+   the kind of assumption that surfaces during an audit two years later.
+3. **Receipt retention.** Receipts accumulate in storage; free tier is 1GB.
+   Decide a period (90 days is reasonable and ties into the dispute process) and
+   either automate deletion or diarise it.
+4. **Receipt dispute process.** Customer says they paid, staff rejected it. Who
+   decides, what evidence is kept, how long.
+
+**Acceptance criteria**
+- Each exists as something written that a new hire could follow.
+
+---
+
+## Task 9 — Stage 1: counter only, one week
 
 Real money at the counter. Public URL not shared with anyone.
 
 Kiosk, queue, cash and counter GCash, void, day close, inventory. Highest
 information per unit of risk — staff learn the flow with a safety net, and if it
-all falls over you take cash the way you did last month.
+falls over you take cash the way you did last month.
 
-**Before the first shift:** staff trained on every flow they'll touch, paper
-fallback written and the manual-entry path tested, receipt dispute process
-decided.
+**Before the first shift:** Tasks 7 and 8 complete, staff trained on every flow
+they will touch, paper fallback written, manual-entry path tested.
 
 **Gate to stage 2**
 - Seven consecutive days of real orders.
-- **Two consecutive day closes balancing to the centavo** — this is where open
-  item 2 resolves itself. It could not be forced with fake data; a week of
-  trading produces it naturally.
+- **Two consecutive day closes balancing to the centavo.** This is where the Phase
+  4 open item resolves: it could not be forced with fake data because
+  `business_date` comes from the server clock, and a week of trading produces it
+  naturally.
 - Every void has a reason and an approver matching who actually approved it.
 - Inventory counts match physical stock at week's end, or the variance is
   explained.
@@ -318,17 +280,17 @@ decided.
 
 ---
 
-## Task 12 — Stage 2: web ordering, small audience
+## Task 10 — Stage 2: web ordering, small audience
 
 Only after stage 1's gate passes.
 
 1. Share the URL with regulars; a sign at the counter. Not posted publicly.
-2. `capacity_bands` set deliberately low — low enough that a surprise surge can't
+2. `capacity_bands` set deliberately low — low enough that a surprise surge cannot
    outrun the bar.
 3. Verify with real customers, not test data: loyalty stamps accruing on web
    orders, receipts pushing live to the queue over realtime, Telegram buttons
-   working from a phone on mobile data, `orders_online` appearing in the close,
-   idempotency holding when someone's connection drops mid-checkout.
+   working from a phone on mobile data, `orders_online` in the close, and
+   idempotency holding when a connection drops mid-checkout.
 
 **Gate to stage 3**
 - 20+ real web orders completed.
@@ -338,16 +300,26 @@ Only after stage 1's gate passes.
 
 ---
 
-## Task 13 — Stage 3: public
+## Task 11 — Stage 3: public
 
 Raise capacity, post publicly, hand over `RUNBOOK.md`.
 
 Then reopen delivery and events — with a month of real operating data to specify
-them from, which is the whole reason they were deferred.
+them from, which is why they were deferred.
 
 ---
 
-## Rules unchanged
+## Still outstanding from earlier phases
+
+- **`orders_door` is hardcoded to `0`** in `staff_close_day`'s insert — the same
+  shape as the `orders_online: 0` bug from Phase 3, in a different column. All
+  kiosk orders land in `orders_counter`, so the door/counter tablet split is not
+  recorded anywhere. Either populate it (the kiosk needs to know which tablet it
+  is) or drop the column and stop implying the split exists.
+
+---
+
+## Rules
 
 1. Money is integer centavos.
 2. Prices server-side only.
@@ -356,6 +328,8 @@ them from, which is the whole reason they were deferred.
 5. Every money movement leaves a `payments` row.
 6. Staff identity from `auth.uid()`, never from the client.
 7. A feature is not done when its database objects exist — only when a human can
-   operate it or it is explicitly switched off.
-8. **New:** migrations run against production only after the day close, never
-   during trading hours.
+   operate it, or it is explicitly switched off.
+8. Migrations run against production only after the day close, never during
+   trading hours — and never without a `pg_dump` first.
+9. **New:** never revoke a grant because an advisor flagged it. Trace every caller
+   and every policy body that could reach the function first.

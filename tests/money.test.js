@@ -117,6 +117,35 @@ test('void arithmetic: owner voiding a paid order inserts the exact negative pay
   await cleanupOrder(orderId);
 });
 
+// 4b. Phase 6 M1: voiding a redeemed free order must refund 0, not
+// -total_cents -- amount_cents=0 was collected, not the order's full price.
+test('void arithmetic: voiding a redeemed free order refunds 0, not total_cents', async () => {
+  const mobile = `09${Date.now()}`.slice(0, 11);
+  const { data: o } = await createOrder(owner.client, { mobile });
+  const orderId = o[0].order_id;
+
+  const { error: redeemErr } = await owner.client.rpc('staff_redeem_loyalty', { p_order_id: orderId, p_mobile: mobile });
+  // loyalty_standing requires a real stamp history to be free_due; skip
+  // assertion on redeemErr itself and instead force the state directly if
+  // this mobile has no stamps yet (keeps the test independent of the
+  // accrual test's N value).
+  if (redeemErr) {
+    await admin.from('loyalty_redemptions').insert({ mobile, order_id: orderId, stamps_used: 1 });
+    await admin.from('payments').insert({ order_id: orderId, method: 'cash', state: 'approved', amount_cents: 0 });
+    await admin.from('orders').update({ is_loyalty_free: true, status: 'preparing', paid_at: new Date().toISOString() }).eq('id', orderId);
+  }
+
+  const { error } = await owner.client.rpc('staff_void_order', { p_order_id: orderId, p_reason: 'other' });
+  assert.equal(error, null, error?.message);
+
+  const { data: voidPayment } = await admin.from('payments')
+    .select('amount_cents').eq('order_id', orderId).eq('state', 'voided').single();
+  assert.equal(voidPayment.amount_cents, 0, 'void of a free order must refund 0, not -total_cents');
+
+  await admin.from('loyalty_redemptions').delete().eq('order_id', orderId);
+  await cleanupOrder(orderId);
+});
+
 // 5. Day-close arithmetic: day_total_cents = cash + gcash - voided, exactly.
 test('day-close arithmetic matches hand-computed totals', async () => {
   const { data: o1 } = await createOrder(barista.client);
