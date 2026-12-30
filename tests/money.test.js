@@ -1,0 +1,206 @@
+// Phase 4 Task 5: automated tests for the seven money-path groups, run
+// against the LOCAL Supabase stack (`supabase start` + `supabase db reset`
+// first). Each test cleans up its own rows; nothing here touches cloud.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createClient } = require('@supabase/supabase-js');
+const { serviceClient, signInAs, ensureStaff, URL, ANON_KEY } = require('./helpers');
+
+const admin = serviceClient();
+let barista, owner, product, location;
+
+test.before(async () => {
+  const b = await ensureStaff(admin, { email: 'test-barista@base0.test', password: 'Test12345!', role: 'barista' });
+  const o = await ensureStaff(admin, { email: 'test-owner@base0.test', password: 'Test12345!', role: 'owner' });
+  barista = { ...b, client: await signInAs('test-barista@base0.test', 'Test12345!') };
+  owner = { ...o, client: await signInAs('test-owner@base0.test', 'Test12345!') };
+
+  const { data: p } = await admin.from('products').select('id, price_cents').eq('archived', false).limit(1).single();
+  product = p;
+  const { data: l } = await admin.from('locations').select('id').eq('kind', 'shop').limit(1).single();
+  location = l;
+});
+
+// Every order in these tests goes through staff_create_order, the only
+// insert path RLS allows (AUDIT-11) -- it re-looks-up price_cents from
+// `products` itself; the jsonb item schema has no price field for a client
+// to even attempt to supply.
+function createOrder(client, { quantity = 1, mobile = null } = {}) {
+  return client.rpc('staff_create_order', {
+    p_location_id: location.id,
+    p_source: 'staff',
+    p_customer_mobile: mobile,
+    p_items: [{ product_id: product.id, quantity }],
+  });
+}
+
+async function cleanupOrder(orderId) {
+  await admin.from('payments').delete().eq('order_id', orderId);
+  await admin.from('loyalty_stamps').delete().eq('order_id', orderId);
+  const { data: items } = await admin.from('order_items').select('id').eq('order_id', orderId);
+  if (items?.length) await admin.from('order_item_addons').delete().in('order_item_id', items.map((r) => r.id));
+  await admin.from('order_items').delete().eq('order_id', orderId);
+  await admin.from('orders').delete().eq('id', orderId);
+}
+
+// 1. Pricing: price is computed server-side from the real product.
+test('pricing: order_items price comes from products, server-side', async () => {
+  const { data, error } = await createOrder(barista.client, { quantity: 2 });
+  assert.equal(error, null, error?.message);
+  const orderId = data[0].order_id;
+  assert.equal(data[0].total_cents, product.price_cents * 2);
+  const { data: items } = await admin.from('order_items').select('unit_price_cents, line_total_cents').eq('order_id', orderId);
+  assert.equal(items[0].unit_price_cents, product.price_cents);
+  assert.equal(items[0].line_total_cents, product.price_cents * 2);
+  await cleanupOrder(orderId);
+});
+
+// 2. Payment uniqueness: a GCash reference can't be used twice, even across
+// two different orders.
+test('payment uniqueness: duplicate GCash reference rejected', async () => {
+  const { data: o1 } = await createOrder(barista.client);
+  const { data: o2 } = await createOrder(barista.client);
+  const order1 = o1[0].order_id, order2 = o2[0].order_id;
+
+  const ref = `TEST-REF-${Date.now()}`;
+  const first = await barista.client.rpc('staff_record_payment', { p_order_id: order1, p_method: 'gcash_receipt', p_reference: ref });
+  assert.equal(first.data[0].approved, true);
+
+  const second = await barista.client.rpc('staff_record_payment', { p_order_id: order2, p_method: 'gcash_receipt', p_reference: ref });
+  assert.equal(second.data[0].approved, false);
+  assert.equal(second.data[0].rejected_reason, 'reference_already_used');
+
+  await cleanupOrder(order1);
+  await cleanupOrder(order2);
+});
+
+// 3 & 4. Void arithmetic + authority.
+test('void: barista can void an unpaid order', async () => {
+  const { data: o } = await createOrder(barista.client);
+  const orderId = o[0].order_id;
+  const { error } = await barista.client.rpc('staff_void_order', { p_order_id: orderId, p_reason: 'customer_left' });
+  assert.equal(error, null, error?.message);
+  const { data: order } = await admin.from('orders').select('status').eq('id', orderId).single();
+  assert.equal(order.status, 'voided');
+  await cleanupOrder(orderId);
+});
+
+test('void: barista cannot void a paid order (owner-only, DB-enforced)', async () => {
+  const { data: o } = await createOrder(barista.client);
+  const orderId = o[0].order_id;
+  const pay = await barista.client.rpc('staff_record_payment', { p_order_id: orderId, p_method: 'cash', p_reference: null });
+  assert.equal(pay.error, null, pay.error?.message);
+
+  const { error } = await barista.client.rpc('staff_void_order', { p_order_id: orderId, p_reason: 'other' });
+  assert.notEqual(error, null); // CHECK constraint paid_void_needs_approval rejects it
+
+  const { data: order } = await admin.from('orders').select('status').eq('id', orderId).single();
+  assert.notEqual(order.status, 'voided'); // the void never landed
+
+  await cleanupOrder(orderId);
+});
+
+test('void arithmetic: owner voiding a paid order inserts the exact negative payment', async () => {
+  const { data: o } = await createOrder(owner.client, { quantity: 3 });
+  const orderId = o[0].order_id;
+  const pay = await owner.client.rpc('staff_record_payment', { p_order_id: orderId, p_method: 'cash', p_reference: null });
+  assert.equal(pay.error, null, pay.error?.message);
+  const { data: order } = await admin.from('orders').select('total_cents').eq('id', orderId).single();
+
+  const { error } = await owner.client.rpc('staff_void_order', { p_order_id: orderId, p_reason: 'other' });
+  assert.equal(error, null, error?.message);
+
+  const { data: voidPayment } = await admin.from('payments')
+    .select('amount_cents').eq('order_id', orderId).eq('state', 'voided').single();
+  assert.equal(voidPayment.amount_cents, -order.total_cents);
+
+  await cleanupOrder(orderId);
+});
+
+// 5. Day-close arithmetic: day_total_cents = cash + gcash - voided, exactly.
+test('day-close arithmetic matches hand-computed totals', async () => {
+  const { data: o1 } = await createOrder(barista.client);
+  const { data: o2 } = await createOrder(barista.client);
+  const order1 = o1[0].order_id, order2 = o2[0].order_id;
+  const pay1 = await barista.client.rpc('staff_record_payment', { p_order_id: order1, p_method: 'cash', p_reference: null });
+  const pay2 = await barista.client.rpc('staff_record_payment', { p_order_id: order2, p_method: 'cash', p_reference: null });
+  assert.equal(pay1.error, null, pay1.error?.message);
+  assert.equal(pay2.error, null, pay2.error?.message);
+  const { data: order } = await admin.from('orders').select('total_cents').eq('id', order1).single();
+  const expectedCash = order.total_cents * 2;
+
+  const businessDate = new Date().toISOString().slice(0, 10);
+  await admin.from('day_closes').delete().eq('location_id', location.id).eq('business_date', businessDate);
+
+  const { error } = await barista.client.rpc('staff_close_day', {
+    p_location_id: location.id, p_cash_counted_cents: expectedCash, p_gcash_received_cents: 0, p_note: 'test',
+  });
+  assert.equal(error, null, error?.message);
+
+  const { data: close } = await admin.from('day_closes')
+    .select('cash_recorded_cents, gcash_recorded_cents, voided_cents, day_total_cents')
+    .eq('location_id', location.id).eq('business_date', businessDate).single();
+  assert.equal(close.day_total_cents, close.cash_recorded_cents + close.gcash_recorded_cents - close.voided_cents);
+  assert.ok(close.cash_recorded_cents >= expectedCash);
+
+  await admin.from('day_closes').delete().eq('location_id', location.id).eq('business_date', businessDate);
+  await cleanupOrder(order1);
+  await cleanupOrder(order2);
+});
+
+// 6. Loyalty accrual: the Nth paid order for a mobile number is free_due,
+// matching store_settings.loyalty_orders_needed exactly.
+test('loyalty accrual: free_due fires on exactly the Nth order', async () => {
+  const { data: settings } = await admin.from('store_settings').select('loyalty_orders_needed').single();
+  const needed = settings.loyalty_orders_needed;
+  const mobile = `09${Date.now()}`.slice(0, 11);
+  const orderIds = [];
+
+  for (let i = 0; i < needed; i++) {
+    const { data: o } = await createOrder(barista.client, { mobile });
+    const orderId = o[0].order_id;
+    orderIds.push(orderId);
+    const pay = await barista.client.rpc('staff_record_payment', { p_order_id: orderId, p_method: 'cash', p_reference: null });
+    assert.equal(pay.error, null, pay.error?.message);
+
+    const { data: standing } = await barista.client.rpc('loyalty_standing', { p_mobile: mobile }).single();
+    if (i < needed - 1) assert.equal(standing.free_due, false, `free_due true too early at order ${i + 1}`);
+    else assert.equal(standing.free_due, true, `free_due should be true at order ${needed}`);
+  }
+
+  await admin.from('loyalty_stamps').delete().eq('mobile', mobile);
+  for (const id of orderIds) await cleanupOrder(id);
+});
+
+// 7. Capacity: a pickup slot can't take more drinks than drinks_per_slot.
+test('capacity: a full pickup slot refuses a new order for it', async () => {
+  const dow = new Date().getDay();
+  await admin.from('opening_hours').upsert(
+    { location_id: location.id, day_of_week: dow, online_open: '00:00', online_close: '23:59' },
+    { onConflict: 'location_id,day_of_week' },
+  );
+  const { data: band } = await admin.from('capacity_bands').insert({
+    location_id: location.id, from_time: '00:00', to_time: '23:59', drinks_per_slot: 1,
+  }).select('id').single();
+
+  const slot = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const pub = createClient(URL, ANON_KEY, { auth: { persistSession: false } });
+
+  const first = await pub.rpc('public_place_order', {
+    p_location_id: location.id, p_customer_name: 'Test Customer', p_customer_mobile: null,
+    p_pickup_slot: slot, p_items: [{ product_id: product.id, quantity: 1 }],
+  });
+  assert.equal(first.error, null, first.error?.message);
+  const order1 = first.data[0].order_id;
+
+  const second = await pub.rpc('public_place_order', {
+    p_location_id: location.id, p_customer_name: 'Test Customer 2', p_customer_mobile: null,
+    p_pickup_slot: slot, p_items: [{ product_id: product.id, quantity: 1 }],
+  });
+  assert.notEqual(second.error, null);
+  assert.match(second.error.message, /fully booked/);
+
+  await cleanupOrder(order1);
+  await admin.from('capacity_bands').delete().eq('id', band.id);
+  await admin.from('opening_hours').delete().eq('location_id', location.id).eq('day_of_week', dow);
+});

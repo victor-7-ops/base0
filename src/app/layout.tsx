@@ -4,6 +4,11 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'Base 0',
   description: 'Specialty coffee on Lemon St., Basak San Nicolas, Cebu City.',
+  openGraph: {
+    title: 'Base 0',
+    description: 'Specialty coffee on Lemon St., Basak San Nicolas, Cebu City.',
+    siteName: 'Base 0',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

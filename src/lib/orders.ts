@@ -16,13 +16,12 @@ export type OrderStatus =
  */
 export async function advanceOrderStatus(
   supabase: SupabaseClient,
-  args: { orderId: string; from: OrderStatus; to: OrderStatus; staffId: string },
+  args: { orderId: string; from: OrderStatus; to: OrderStatus },
 ): Promise<boolean> {
   const { data, error } = await supabase.rpc('advance_order_status', {
     p_order_id: args.orderId,
     p_from: args.from,
     p_to: args.to,
-    p_staff_id: args.staffId,
   });
   if (error) throw error;
   return (data as number) > 0;

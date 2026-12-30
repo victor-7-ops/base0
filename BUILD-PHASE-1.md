@@ -198,6 +198,24 @@ baffling to the staff. Finding it on a quiet afternoon is the whole point.
 
 ---
 
+## 11. Loyalty, as staff see it
+
+Board: `AdminOps` ("Loyalty, as staff see it" panel). Surfaced during the
+task 10 dry run, not before — `loyalty_standing()` already counts correctly,
+but no screen ever showed a barista that a mobile number hit 10.
+
+Show each incoming order's loyalty standing (stamp count, FREE DUE flag) next
+to it. "Gave it free" records a redemption against the order and produces a
+payment row of 0 (rule 6) — there's already a `loyalty_redemptions` table and
+an `redemptions_staff_all` RLS policy (barista+) for this. "Not today" does
+nothing; the stamp carries over, no error.
+
+**Done when:** a mobile number's 10th order shows FREE DUE, tapping "Gave it
+free" leaves a payment row of 0 against that order, and the stamp count does
+not reset until the redemption is actually recorded.
+
+---
+
 ## Open decisions
 
 Blocking at the point noted. Bring these back to the planning session rather

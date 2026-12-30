@@ -1,0 +1,61 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+/**
+ * Task 4 in BUILD-PHASE-1.md.
+ *
+ * AUDIT-12: staffId and amountCents used to come from the client and get
+ * written straight into taken_by/approved_by -- `staff_record_payment`
+ * derives the staff id from auth.uid() and the amount from the order's own
+ * total_cents, both server-side.
+ */
+export async function recordPayment(
+  supabase: SupabaseClient,
+  args: { orderId: string; method: 'cash' | 'gcash_receipt'; reference?: string },
+): Promise<{
+  approved: boolean;
+  rejectedReason?: 'reference_already_used';
+  orderMoved?: boolean;
+  alreadyPaid?: boolean;
+}> {
+  const { data, error } = await supabase.rpc('staff_record_payment', {
+    p_order_id: args.orderId,
+    p_method: args.method,
+    p_reference: args.method === 'gcash_receipt' ? args.reference : null,
+  });
+  if (error) throw error;
+  const row = data![0];
+  return {
+    approved: row.approved,
+    rejectedReason: row.rejected_reason ?? undefined,
+    orderMoved: row.order_moved ?? undefined,
+    alreadyPaid: row.already_paid ?? undefined,
+  };
+}
+
+/**
+ * Task 4: a customer already submitted a GCash receipt from the order
+ * status page. Staff approves or rejects it here.
+ */
+export async function approveReceipt(
+  supabase: SupabaseClient,
+  args: { paymentId: string },
+): Promise<{ orderMoved: boolean; alreadyPaid?: boolean }> {
+  const { data, error } = await supabase.rpc('staff_approve_receipt', {
+    p_payment_id: args.paymentId,
+  });
+  if (error) throw error;
+  const row = data![0];
+  return { orderMoved: row.order_moved, alreadyPaid: row.already_paid ?? undefined };
+}
+
+export async function rejectReceipt(
+  supabase: SupabaseClient,
+  args: { paymentId: string; reason: string; note?: string },
+): Promise<void> {
+  const { error } = await supabase.rpc('staff_reject_receipt', {
+    p_payment_id: args.paymentId,
+    p_reason: args.reason,
+    p_note: args.note ?? null,
+  });
+  if (error) throw error;
+}
