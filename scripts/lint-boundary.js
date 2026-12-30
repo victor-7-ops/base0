@@ -12,9 +12,6 @@ const path = require('path');
 const ALLOWLIST = new Set([
   'src/app/admin/layout.tsx',
   'src/app/admin/page.tsx',
-  'src/app/admin/QueueBoard.tsx',
-  'src/app/checkout/page.tsx',
-  'src/app/kiosk/KioskApp.tsx',
 ]);
 
 const ROOT = path.join(__dirname, '..', 'src', 'app');

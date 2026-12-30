@@ -35,3 +35,21 @@ export async function getQueueData(supabase: SupabaseClient): Promise<{
     settings,
   };
 }
+
+// AUDIT-5 finding 1: `receipts` is a private bucket, so the stored value
+// is a storage path, not a URL -- sign it here so staff can see the screenshot.
+export async function getSignedReceiptUrl(
+  supabase: SupabaseClient,
+  receiptPath: string,
+): Promise<string | null> {
+  const { data } = await supabase.storage.from('receipts').createSignedUrl(receiptPath, 3600);
+  return data?.signedUrl ?? null;
+}
+
+export async function isReferenceAlreadyUsed(
+  supabase: SupabaseClient,
+  reference: string,
+): Promise<boolean> {
+  const { data } = await supabase.rpc('reference_already_used', { p_reference: reference });
+  return Boolean(data);
+}

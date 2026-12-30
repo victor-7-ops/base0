@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { advanceOrderStatus, type OrderStatus } from '@/lib/actions/orders';
 import { recordPayment, approveReceipt, rejectReceipt } from '@/lib/actions/payments';
+import { getSignedReceiptUrl, isReferenceAlreadyUsed } from '@/lib/queries/queue';
 import { formatPeso } from '@/lib/money';
 import { Button, Card, Input, Spinner } from '@/components/staff/ui';
 
@@ -307,12 +308,9 @@ function OrderCard({
       return;
     }
     let cancelled = false;
-    supabaseForCheck.storage
-      .from('receipts')
-      .createSignedUrl(pendingReceipt.receipt_url, 3600)
-      .then(({ data }) => {
-        if (!cancelled) setReceiptImageUrl(data?.signedUrl ?? null);
-      });
+    getSignedReceiptUrl(supabaseForCheck, pendingReceipt.receipt_url).then((url) => {
+      if (!cancelled) setReceiptImageUrl(url);
+    });
     return () => {
       cancelled = true;
     };
@@ -323,8 +321,7 @@ function OrderCard({
       setDupWarning(false);
       return;
     }
-    const { data } = await supabaseForCheck.rpc('reference_already_used', { p_reference: ref.trim() });
-    setDupWarning(Boolean(data));
+    setDupWarning(await isReferenceAlreadyUsed(supabaseForCheck, ref.trim()));
   }
 
   return (

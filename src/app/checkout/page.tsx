@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { getCheckoutLocationAndSlots } from '@/lib/queries/checkout';
+import { placePublicOrder } from '@/lib/actions/orders';
 import { formatPeso } from '@/lib/money';
 import { type CartItem, readCart, cartTotalCents, clearCart, getIdempotencyKey } from '@/lib/cart';
 
@@ -25,17 +27,10 @@ export default function CheckoutPage() {
   useEffect(() => {
     setItems(readCart());
     (async () => {
-      const { data: location } = await supabase
-        .from('locations')
-        .select('id')
-        .eq('kind', 'shop')
-        .eq('active', true)
-        .limit(1)
-        .single();
-      if (!location) return;
-      setLocationId(location.id);
-      const { data } = await supabase.rpc('public_available_slots', { p_location_id: location.id });
-      setSlots(data ?? []);
+      const { locationId: locId, slots: availableSlots } = await getCheckoutLocationAndSlots(supabase);
+      if (!locId) return;
+      setLocationId(locId);
+      setSlots(availableSlots);
       setSlotsLoaded(true);
     })();
   }, [supabase]);
@@ -46,24 +41,23 @@ export default function CheckoutPage() {
     if (!locationId || !slotStart) return;
     setPlacing(true);
     setError(null);
-    const { data, error: rpcErr } = await supabase.rpc('public_place_order', {
-      p_location_id: locationId,
-      p_customer_name: name,
-      p_customer_mobile: mobile,
-      p_pickup_slot: slotStart,
-      p_items: items.map((i) => ({
+    const { order: row, error: rpcErr } = await placePublicOrder(supabase, {
+      locationId,
+      customerName: name,
+      customerMobile: mobile,
+      pickupSlot: slotStart,
+      items: items.map((i) => ({
         product_id: i.productId,
         quantity: i.quantity,
         addon_ids: i.addonIds,
       })),
-      p_idempotency_key: getIdempotencyKey(),
+      idempotencyKey: getIdempotencyKey(),
     });
     setPlacing(false);
     if (rpcErr) {
-      setError(rpcErr.message);
+      setError(rpcErr);
       return;
     }
-    const row = data?.[0];
     if (row) {
       clearCart();
       // Fire-and-forget — a Telegram hiccup should never block the customer

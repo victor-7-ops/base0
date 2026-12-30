@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { createStaffOrder } from '@/lib/actions/orders';
 import { formatPeso } from '@/lib/money';
 
 export type KioskCategory = { id: string; name: string; size_label: string; sort_order: number };
@@ -135,18 +136,18 @@ export default function KioskApp({
       // `products`/`addons` at insert time (staff_create_order), not from
       // whatever this screen happened to have in memory — a stale or
       // fabricated client price can no longer reach the order.
-      const { data, error } = await supabase.rpc('staff_create_order', {
-        p_location_id: locationId,
-        p_source: 'kiosk',
-        p_customer_mobile: mobileValid ? mobile : null,
-        p_items: orderLines.map((l) => ({
+      const { order, error } = await createStaffOrder(supabase, {
+        locationId,
+        source: 'kiosk',
+        customerMobile: mobileValid ? mobile : null,
+        items: orderLines.map((l) => ({
           product_id: l.product.id,
           quantity: l.quantity,
           addons: l.addons.map((a) => ({ addon_id: a.addonId, option_id: a.optionId })),
         })),
-        p_idempotency_key: idempotencyKey.current,
+        idempotencyKey: idempotencyKey.current,
       });
-      if (error) throw error;
+      if (error || !order) throw new Error(error ?? 'Could not create the order.');
 
       // One stamp per order, counted against the mobile number (HANDOFF.md).
       // AUDIT-4 H-4: used to insert here, before payment — voided/declined/
@@ -154,7 +155,7 @@ export default function KioskApp({
       // trigger now does this on the → paid transition, for both this path
       // and web orders (H-3), and removes it again if a paid order is voided.
 
-      setSentCode(data![0].short_code);
+      setSentCode(order.short_code);
     } finally {
       setSending(false);
     }

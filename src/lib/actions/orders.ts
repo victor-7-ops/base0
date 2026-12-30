@@ -32,18 +32,42 @@ export async function expireUnpaidOrders(supabase: SupabaseClient): Promise<void
   await supabase.rpc('expire_unpaid_orders');
 }
 
+export async function placePublicOrder(
+  supabase: SupabaseClient,
+  args: {
+    locationId: string;
+    customerName: string;
+    customerMobile: string;
+    pickupSlot: string;
+    items: { product_id: string; quantity: number; addon_ids: string[] }[];
+    idempotencyKey: string;
+  },
+): Promise<{ order: { order_id: string; notify_token: string } | null; error: string | null }> {
+  const { data, error } = await supabase.rpc('public_place_order', {
+    p_location_id: args.locationId,
+    p_customer_name: args.customerName,
+    p_customer_mobile: args.customerMobile,
+    p_pickup_slot: args.pickupSlot,
+    p_items: args.items,
+    p_idempotency_key: args.idempotencyKey,
+  });
+  if (error) return { order: null, error: error.message };
+  return { order: data?.[0] ?? null, error: null };
+}
+
 export async function createStaffOrder(
   supabase: SupabaseClient,
   args: {
     locationId: string;
+    source?: 'staff' | 'kiosk';
     customerMobile: string | null;
-    items: { product_id: string; quantity: number; addons: unknown[] }[];
+    items: { product_id: string; quantity: number; addons: { addon_id: string; option_id: string | null }[] }[];
     idempotencyKey: string;
   },
 ): Promise<{ order: { order_id: string; short_code: string } | null; error: string | null }> {
   const { data, error } = await supabase.rpc('staff_create_order', {
     p_location_id: args.locationId,
-    p_source: 'staff',
+    p_source: args.source ?? 'staff',
     p_customer_mobile: args.customerMobile,
     p_items: args.items,
     p_idempotency_key: args.idempotencyKey,
