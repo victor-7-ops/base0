@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { useLowStockCount } from '@/lib/hooks/useLowStockCount';
 
 const NAV = [
   { href: '/admin', label: 'Queue' },
@@ -26,23 +25,7 @@ const NAV = [
  */
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [lowStock, setLowStock] = useState(0);
-
-  useEffect(() => {
-    if (pathname === '/admin/login') return;
-    const supabase = createClient();
-    supabase
-      .from('stock_items')
-      .select('on_hand, par_level, tracking')
-      .eq('archived', false)
-      .neq('tracking', 'untracked')
-      .then(({ data }) => {
-        const count = (data ?? []).filter(
-          (i) => i.on_hand <= 0 || (i.par_level !== null && i.on_hand < i.par_level),
-        ).length;
-        setLowStock(count);
-      });
-  }, [pathname]);
+  const lowStock = useLowStockCount(pathname !== '/admin/login');
 
   if (pathname === '/admin/login') return <>{children}</>;
 

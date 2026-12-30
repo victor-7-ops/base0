@@ -1,5 +1,4 @@
-import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
+import { requireUserOptionalStaff } from '@/lib/queries/auth';
 import { getQueueData } from '@/lib/queries/queue';
 import { expireUnpaidOrders } from '@/lib/actions/orders';
 import QueueBoard from './QueueBoard';
@@ -16,18 +15,7 @@ import QueueBoard from './QueueBoard';
  * staff row gets a message here, not a redirect loop back to login.
  */
 export default async function AdminPage() {
-  const supabase = createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect('/admin/login');
-
-  const { data: staff } = await supabase
-    .from('staff')
-    .select('id, display_name, role')
-    .eq('auth_user_id', user.id)
-    .single();
+  const { supabase, staff } = await requireUserOptionalStaff();
 
   if (!staff) {
     return (

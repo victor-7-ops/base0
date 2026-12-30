@@ -1,18 +1,11 @@
 #!/usr/bin/env node
 // Phase 7 boundary check: no component under src/app may call
 // supabase.from(...)/.rpc(...) directly. API routes are backend, not
-// presentation (BUILD-PHASE-7.md), so they're excluded here -- their turn
-// is Milestone 9.
+// presentation (BUILD-PHASE-7.md), so they're excluded here.
 //
-// ALLOWLIST shrinks as each milestone lands. When it's empty, delete it
-// and this script's allowlist check -- that's Milestone 10.
+// Milestone 10 closed the boundary: no allowlist, no exceptions.
 const fs = require('fs');
 const path = require('path');
-
-const ALLOWLIST = new Set([
-  'src/app/admin/layout.tsx',
-  'src/app/admin/page.tsx',
-]);
 
 const ROOT = path.join(__dirname, '..', 'src', 'app');
 const CALL_PATTERN = /\.(from|rpc)\(/;
@@ -32,29 +25,19 @@ function walk(dir, out) {
 const files = [];
 walk(ROOT, files);
 
-let unexpectedViolations = [];
-let staleAllowlistEntries = new Set(ALLOWLIST);
+const violations = [];
 
 for (const file of files) {
   const rel = path.relative(path.join(__dirname, '..'), file).replace(/\\/g, '/');
   const content = fs.readFileSync(file, 'utf8');
-  const violates = CALL_PATTERN.test(content);
-  if (violates) {
-    staleAllowlistEntries.delete(rel);
-    if (!ALLOWLIST.has(rel)) unexpectedViolations.push(rel);
-  }
+  if (CALL_PATTERN.test(content)) violations.push(rel);
 }
 
-if (unexpectedViolations.length > 0) {
-  console.error('Boundary violation: these files call .from(/.rpc( directly and are not on the allowlist:');
-  for (const f of unexpectedViolations) console.error('  ' + f);
-  console.error('\nMove the call into lib/queries or lib/actions, or add to the allowlist only if this is a deliberate, tracked exception.');
+if (violations.length > 0) {
+  console.error('Boundary violation: these files call .from(/.rpc( directly:');
+  for (const f of violations) console.error('  ' + f);
+  console.error('\nMove the call into lib/queries or lib/actions.');
   process.exit(1);
 }
 
-if (staleAllowlistEntries.size > 0) {
-  console.log('Note: these allowlist entries no longer violate the boundary -- remove them:');
-  for (const f of staleAllowlistEntries) console.log('  ' + f);
-}
-
-console.log(`Boundary check passed. ${ALLOWLIST.size} file(s) remaining on the allowlist.`);
+console.log('Boundary check passed. No component under src/app calls .from(/.rpc( directly.');
