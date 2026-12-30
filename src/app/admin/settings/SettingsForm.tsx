@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { uploadGcashQr, saveSettings } from '@/lib/actions/settings';
 import { Button, Input } from '@/components/staff/ui';
 
 type Staff = { id: string; display_name: string; role: string };
@@ -59,26 +60,13 @@ export default function SettingsForm({
   async function uploadQr(file: File) {
     setUploading(true);
     setError(null);
-    const path = `qr-${Date.now()}.${file.name.split('.').pop()}`;
-    const { error: uploadErr } = await supabase.storage.from('gcash-qr').upload(path, file, {
-      upsert: true,
-    });
-    if (uploadErr) {
-      setUploading(false);
-      setError(uploadErr.message);
-      return;
-    }
-    const { data } = supabase.storage.from('gcash-qr').getPublicUrl(path);
-    const { error: settingsErr } = await supabase
-      .from('store_settings')
-      .update({ gcash_qr_url: data.publicUrl })
-      .eq('id', true);
+    const { url, error: err } = await uploadGcashQr(supabase, file);
     setUploading(false);
-    if (settingsErr) {
-      setError(settingsErr.message);
+    if (err || !url) {
+      setError(err);
       return;
     }
-    setQrUrl(data.publicUrl);
+    setQrUrl(url);
   }
 
   async function save() {
@@ -86,77 +74,24 @@ export default function SettingsForm({
     setSaved(false);
     setError(null);
 
-    const { error: settingsErr } = await supabase
-      .from('store_settings')
-      .update({ gcash_account_name: name.trim() || null, gcash_account_number: number.trim() || null })
-      .eq('id', true);
-    if (settingsErr) {
-      setSaving(false);
-      setError(settingsErr.message);
-      return;
-    }
-
-    if (locationId) {
-      const { error: locErr } = await supabase
-        .from('locations')
-        .update({ prep_minutes: Number(prep), slot_minutes: Number(slot) })
-        .eq('id', locationId);
-      if (locErr) {
-        setSaving(false);
-        setError(locErr.message);
-        return;
-      }
-
-      const { error: hoursErr } = await supabase.from('opening_hours').upsert(
-        dayHours.map((h, i) => ({
-          location_id: locationId,
-          day_of_week: i,
-          online_open: h.online_open || null,
-          online_close: h.online_close || null,
-        })),
-      );
-      if (hoursErr) {
-        setSaving(false);
-        setError(hoursErr.message);
-        return;
-      }
-
-      const { error: capErr } = await supabase.from('capacity_bands').upsert({
-        id: capacityBandId ?? undefined,
-        location_id: locationId,
-        from_time: '00:00',
-        to_time: '23:59',
-        drinks_per_slot: Number(drinks),
-      });
-      if (capErr) {
-        setSaving(false);
-        setError(capErr.message);
-        return;
-      }
-    }
-
-    if (!isOwner) {
-      setSaving(false);
-      setSaved(true);
-      return;
-    }
-
-    for (const s of staff) {
-      const newName = names[s.id].trim();
-      if (newName && newName !== s.display_name) {
-        const { error: staffErr } = await supabase
-          .from('staff')
-          .update({ display_name: newName })
-          .eq('id', s.id);
-        if (staffErr) {
-          setSaving(false);
-          setError(staffErr.message);
-          return;
-        }
-      }
-    }
+    const { error: err } = await saveSettings(supabase, {
+      gcashAccountName: name,
+      gcashAccountNumber: number,
+      locationId,
+      prepMinutes: Number(prep),
+      slotMinutes: Number(slot),
+      dayHours: dayHours.map((h) => ({ online_open: h.online_open ?? '', online_close: h.online_close ?? '' })),
+      capacityBandId,
+      drinksPerSlot: Number(drinks),
+      isOwner,
+      staffRenames: staff.map((s) => ({ id: s.id, currentName: s.display_name, newName: names[s.id] })),
+    });
 
     setSaving(false);
+    if (err) {
+      setError(err);
+      return;
+    }
     setSaved(true);
   }
 

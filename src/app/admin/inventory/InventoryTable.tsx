@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { receiveStock, countStock, logWaste as logWasteAction, saveStockCostAndPar } from '@/lib/actions/inventory';
 import { Button, Card, Input } from '@/components/staff/ui';
 import { formatPeso } from '@/lib/money';
 
@@ -74,15 +75,15 @@ export default function InventoryTable({
     setBusy(true);
     setError(null);
     const qty = Number(receiveQty);
-    const { error: err } = await supabase.rpc('staff_receive_stock', {
-      p_stock_item_id: item.id,
-      p_quantity: qty,
-      p_total_paid_cents: receivePaid.trim() ? Math.round(Number(receivePaid) * 100) : 0,
-      p_supplier: receiveSupplier,
-      p_reference: receiveRef,
+    const { error: err } = await receiveStock(supabase, {
+      stockItemId: item.id,
+      quantity: qty,
+      totalPaidCents: receivePaid.trim() ? Math.round(Number(receivePaid) * 100) : 0,
+      supplier: receiveSupplier,
+      reference: receiveRef,
     });
     setBusy(false);
-    if (err) return setError(err.message);
+    if (err) return setError(err);
     refreshItem(item.id, { on_hand: item.on_hand + qty });
     setReceiveQty('');
     setReceivePaid('');
@@ -95,12 +96,9 @@ export default function InventoryTable({
     setBusy(true);
     setError(null);
     const qty = Number(countQty);
-    const { error: err } = await supabase.rpc('staff_count_stock', {
-      p_stock_item_id: item.id,
-      p_counted_qty: qty,
-    });
+    const { error: err } = await countStock(supabase, { stockItemId: item.id, countedQty: qty });
     setBusy(false);
-    if (err) return setError(err.message);
+    if (err) return setError(err);
     refreshItem(item.id, { on_hand: qty, last_counted_at: new Date().toISOString() });
     setCountQty('');
   }
@@ -110,13 +108,9 @@ export default function InventoryTable({
     setBusy(true);
     setError(null);
     const qty = Number(wasteQty);
-    const { error: err } = await supabase.rpc('staff_log_waste', {
-      p_stock_item_id: item.id,
-      p_quantity: qty,
-      p_reason: wasteReason,
-    });
+    const { error: err } = await logWasteAction(supabase, { stockItemId: item.id, quantity: qty, reason: wasteReason });
     setBusy(false);
-    if (err) return setError(err.message);
+    if (err) return setError(err);
     refreshItem(item.id, { on_hand: item.on_hand - qty });
     setWasteQty('');
   }
@@ -128,9 +122,9 @@ export default function InventoryTable({
     const patch: Record<string, number | null> = {};
     if (costInput.trim()) patch.cost_cents_per_unit = Math.round(Number(costInput) * 100);
     if (parInput.trim()) patch.par_level = Number(parInput);
-    const { error: err } = await supabase.from('stock_items').update(patch).eq('id', item.id);
+    const { error: err } = await saveStockCostAndPar(supabase, item.id, patch as { cost_cents_per_unit?: number; par_level?: number });
     setBusy(false);
-    if (err) return setError(err.message);
+    if (err) return setError(err);
     refreshItem(item.id, patch as Partial<StockItem>);
     setCostInput('');
     setParInput('');
