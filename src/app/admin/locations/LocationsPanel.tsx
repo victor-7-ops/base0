@@ -2,11 +2,10 @@
 
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { toggleLocationActive, addPopupLocation, type AdminLocation } from '@/lib/actions/locations';
 import { Button, Card, Input } from '@/components/staff/ui';
 
-type Location = { id: string; name: string; kind: string; active: boolean; live_until: string | null };
-
-export default function LocationsPanel({ locations: initial }: { locations: Location[] }) {
+export default function LocationsPanel({ locations: initial }: { locations: AdminLocation[] }) {
   const supabase = createClient();
   const [locations, setLocations] = useState(initial);
   const [name, setName] = useState('');
@@ -14,9 +13,9 @@ export default function LocationsPanel({ locations: initial }: { locations: Loca
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  async function toggleActive(loc: Location) {
-    const { error } = await supabase.from('locations').update({ active: !loc.active }).eq('id', loc.id);
-    if (!error) {
+  async function toggleActive(loc: AdminLocation) {
+    const ok = await toggleLocationActive(supabase, loc.id, !loc.active);
+    if (ok) {
       setLocations((cur) => cur.map((l) => (l.id === loc.id ? { ...l, active: !l.active } : l)));
     }
   }
@@ -29,55 +28,15 @@ export default function LocationsPanel({ locations: initial }: { locations: Loca
     setSaving(true);
     setError('');
 
-    // AUDIT-5 finding 3: `new Date(now.toLocaleString(..., {timeZone}))` parses
-    // the Manila-formatted string back in the BROWSER's own timezone, so this
-    // was only ever correct on a device already set to Philippine time. Manila
-    // has no DST, so a fixed +08:00 offset is exact — build the instant
-    // directly from Manila wall-clock parts instead of round-tripping through
-    // the browser's local clock.
-    const manilaParts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Manila',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      weekday: 'short',
-    }).formatToParts(new Date());
-    const part = (type: string) => manilaParts.find((p) => p.type === type)!.value;
-    const manilaDate = `${part('year')}-${part('month')}-${part('day')}`;
-    const manilaTimeNow = `${part('hour')}:${part('minute')}`;
-    const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const dayOfWeek = WEEKDAYS.indexOf(part('weekday'));
-    const liveUntil = new Date(`${manilaDate}T${closeTime}:00+08:00`);
+    const { location, error: addError } = await addPopupLocation(supabase, { name, closeTime });
 
-    const { data: loc, error: locErr } = await supabase
-      .from('locations')
-      .insert({
-        name: name.trim(),
-        kind: 'popup',
-        active: true,
-        live_until: liveUntil.toISOString(),
-        pickup_on: true,
-      })
-      .select('id, name, kind, active, live_until')
-      .single();
-
-    if (locErr || !loc) {
-      setError(locErr?.message ?? 'Could not create popup.');
+    if (addError || !location) {
+      setError(addError ?? 'Could not create popup.');
       setSaving(false);
       return;
     }
 
-    await supabase.from('opening_hours').insert({
-      location_id: loc.id,
-      day_of_week: dayOfWeek,
-      online_open: manilaTimeNow,
-      online_close: closeTime,
-    });
-
-    setLocations((cur) => [...cur, loc]);
+    setLocations((cur) => [...cur, location]);
     setName('');
     setCloseTime('');
     setSaving(false);

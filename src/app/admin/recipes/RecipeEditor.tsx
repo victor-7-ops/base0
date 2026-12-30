@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { saveRecipeLines } from '@/lib/actions/recipes';
 import { Button, Card, Input } from '@/components/staff/ui';
 import { formatPeso } from '@/lib/money';
 
@@ -66,29 +67,13 @@ export default function RecipeEditor({
     setSaving(true);
     setError(null);
 
-    let delQuery = supabase.from('recipe_lines').delete();
-    delQuery = product
-      ? delQuery.eq('product_id', product.id)
-      : addon!.option_id
-        ? delQuery.eq('addon_id', addon!.addon_id).eq('addon_option_id', addon!.option_id)
-        : delQuery.eq('addon_id', addon!.addon_id).is('addon_option_id', null);
-    const { error: delErr } = await delQuery;
-    if (delErr) {
+    const target = product
+      ? ({ kind: 'product', productId: product.id } as const)
+      : ({ kind: 'addon', addonId: addon!.addon_id, optionId: addon!.option_id } as const);
+    const { error: saveErr } = await saveRecipeLines(supabase, target, draft);
+    if (saveErr) {
       setSaving(false);
-      return setError(delErr.message);
-    }
-    if (lines.length > 0) {
-      const { error: insErr } = await supabase.from('recipe_lines').insert(
-        lines.map((l) =>
-          product
-            ? { product_id: product.id, stock_item_id: l.stock_item_id, quantity: Number(l.quantity) }
-            : { addon_id: addon!.addon_id, addon_option_id: addon!.option_id, stock_item_id: l.stock_item_id, quantity: Number(l.quantity) },
-        ),
-      );
-      if (insErr) {
-        setSaving(false);
-        return setError(insErr.message);
-      }
+      return setError(saveErr);
     }
 
     const newLines = lines.map((l, i) => ({

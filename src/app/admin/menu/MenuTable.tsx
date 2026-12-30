@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatPeso, parsePeso } from '@/lib/money';
+import { updateProductPrice, toggleProductAvailable } from '@/lib/actions/menu';
 
 export type MenuProduct = {
   id: string;
@@ -53,37 +54,18 @@ export default function MenuTable({
     setBusyId(p.id);
     setError(null);
 
-    const { data: updated, error: updateErr } = await supabase
-      .from('products')
-      .update({ price_cents: newPrice })
-      .eq('id', p.id)
-      .select('id');
-    if (updateErr) {
-      setBusyId(null);
-      setError(updateErr.message);
-      return;
-    }
-    if (!updated || updated.length === 0) {
-      // RLS silently excludes the row from a zero-match update instead of
-      // erroring -- treat "nothing updated" as the failure it is.
-      setBusyId(null);
-      setError("Price wasn't saved -- you may not have permission.");
-      return;
-    }
-
-    // Price changes are logged against the person who made them (rule: done
-    // when the change is in audit_log with a name against it).
-    const { error: auditErr } = await supabase.from('audit_log').insert({
-      staff_id: staffId,
-      action: 'price_change',
-      entity: 'product',
-      entity_id: p.id,
-      detail: { product_name: p.name, from_cents: p.price_cents, to_cents: newPrice },
+    const { error: saveError } = await updateProductPrice(supabase, {
+      productId: p.id,
+      productName: p.name,
+      fromCents: p.price_cents,
+      toCents: newPrice,
+      staffId,
     });
 
     setBusyId(null);
-    if (auditErr) {
-      setError(`Price saved, but audit log failed: ${auditErr.message}`);
+    if (saveError) {
+      setError(saveError);
+      if (!saveError.startsWith('Price saved')) return;
     }
     setProducts((prev) => prev.map((x) => (x.id === p.id ? { ...x, price_cents: newPrice } : x)));
     setEditingId(null);
@@ -93,18 +75,15 @@ export default function MenuTable({
     setBusyId(p.id);
     setError(null);
     const nextAvailable = !p.available;
-    const { error: toggleErr } = await supabase
-      .from('location_products')
-      .update({
-        available: nextAvailable,
-        sold_out_at: nextAvailable ? null : new Date().toISOString(),
-        sold_out_by: nextAvailable ? null : staffId,
-      })
-      .eq('location_id', locationId)
-      .eq('product_id', p.id);
+    const { error: toggleErr } = await toggleProductAvailable(supabase, {
+      locationId,
+      productId: p.id,
+      nextAvailable,
+      staffId,
+    });
     setBusyId(null);
     if (toggleErr) {
-      setError(toggleErr.message);
+      setError(toggleErr);
       return;
     }
     setProducts((prev) =>
